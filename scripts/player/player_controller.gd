@@ -54,6 +54,11 @@ func get_movement_input() -> Vector2:
 	return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 
 
+## World-space direction for a movement input. Length is kept (<= 1) so analog input scales speed.
+func get_move_direction(input_vector: Vector2) -> Vector3:
+	return (global_transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).limit_length(1.0)
+
+
 func has_movement_intent() -> bool:
 	return get_movement_input().length_squared() > 0.01
 
@@ -63,7 +68,7 @@ func physics_step(delta: float) -> void:
 		return
 
 	var input_vector := get_movement_input()
-	var direction := (global_transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
+	var direction := get_move_direction(input_vector)
 	var speed := sprint_speed if Input.is_action_pressed("sprint") else walk_speed
 	var control := 1.0 if is_on_floor() else air_control
 
