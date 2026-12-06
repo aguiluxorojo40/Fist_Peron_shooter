@@ -39,5 +39,8 @@ jobs:
       - name: Import project resources
         run: godot --headless --editor --path . --import
 
+      - name: Run deterministic tests
+        run: godot --headless --path . --script res://tests/run_tests.gd
+
       - name: Validate project startup
         run: godot --headless --path . --quit-after 3

@@ -1,6 +1,6 @@
 # Fist Peron Shooter
 
-FPS 3D modular construido con **Godot Engine 4.7.2 Stable** y GDScript tipado. El proyecto prioriza sistemas desacoplados, estados explícitos mediante FSM, rendimiento medible y una canalización reproducible de validación y exportación Android.
+FPS 3D modular construido con **Godot Engine 4.7.2 Stable** y GDScript tipado. El proyecto prioriza sistemas desacoplados, FSM independientes, rendimiento medible y una canalización reproducible de validación y exportación Android.
 
 ## Requisitos
 
@@ -17,43 +17,26 @@ FPS 3D modular construido con **Godot Engine 4.7.2 Stable** y GDScript tipado. E
 
 La escena de inicio está en `scenes/boot/main.tscn`.
 
-## Exportación Android en GitHub
+## Arquitectura actual
 
-La workflow **Android APK** permite generar un APK de depuración desde Actions mediante ejecución manual o al publicar una etiqueta `vX.Y.Z`.
+- `GameState`: fases globales y transiciones legales del runtime.
+- `EventBus`: notificaciones realmente transversales; no sustituye señales locales.
+- `SceneManager`: punto único de entrada para cambios de escena.
+- `SaveManager`: persistencia JSON versionada con escritura temporal y rollback.
+- `StateMachine` / `FsmState`: base reutilizable para FSM independientes de jugador, armas y enemigos.
 
-El APK se publica como artefacto descargable durante 14 días. Las plantillas oficiales de Godot y los recursos importados se almacenan en caché, identificados por versión del motor y huella del contenido. Una actualización de Godot invalida automáticamente la caché correspondiente.
+Las entidades de gameplay mantendrán sus datos y estados locales. No se introducirán singletons para lógica específica de actores.
 
-La exportación actual es de depuración y no está firmada para distribución en Google Play. La firma de publicación se incorporará cuando se configure un keystore mediante GitHub Actions Secrets. Google Play requiere AAB para nuevas publicaciones.
-
-## Integración continua
-
-Cada Pull Request y cada push a `main` o `develop` ejecuta:
-
-- Importación headless de recursos.
-- Validación de arranque del proyecto.
-- Reutilización de la caché de Godot y de recursos importados.
-
-La validación ordinaria no exporta APK; así evitamos gastar minutos de runner y transferencias de caché en cada cambio.
-
-## Arquitectura
+## Estructura
 
 ```text
 .
 ├── .github/
 │   ├── actions/setup-godot/
 │   └── workflows/
-├── addons/
 ├── assets/
-│   ├── animations/
-│   ├── audio/
-│   ├── materials/
-│   ├── models/
-│   └── textures/
 ├── docs/architecture/
 ├── resources/
-│   ├── enemies/
-│   ├── gameplay/
-│   └── weapons/
 ├── scenes/
 │   ├── boot/
 │   ├── enemies/
@@ -63,8 +46,6 @@ La validación ordinaria no exporta APK; así evitamos gastar minutos de runner 
 │   ├── ui/
 │   └── weapons/
 ├── scripts/
-│   ├── ai/
-│   ├── combat/
 │   ├── core/
 │   ├── enemies/
 │   ├── fsm/
@@ -73,9 +54,19 @@ La validación ordinaria no exporta APK; así evitamos gastar minutos de runner 
 │   ├── systems/
 │   └── weapons/
 ├── tests/
-├── project.godot
-└── README.md
+├── export_presets.cfg
+└── project.godot
 ```
+
+Las carpetas de contenido se crearán cuando incorporen recursos reales; no se versionan directorios vacíos como decoración.
+
+## Integración continua y caché
+
+Cada Pull Request y cada push a `main` o `develop` ejecuta importación headless, pruebas deterministas y validación de arranque. La caché del editor Godot se fija a la versión exacta; los recursos importados usan una clave basada en la huella de los archivos fuente.
+
+La validación ordinaria no exporta APK. La workflow **Android APK** se ejecuta manualmente o mediante etiqueta `vX.Y.Z`, reutiliza las plantillas oficiales y publica un APK de depuración como artefacto durante 14 días.
+
+La exportación Android aún debe validarse de extremo a extremo. El APK de depuración no es una publicación firmada para Google Play; para nuevas publicaciones en Play se preparará una workflow AAB con firma protegida mediante GitHub Actions Secrets.
 
 ## Flujo Git
 
