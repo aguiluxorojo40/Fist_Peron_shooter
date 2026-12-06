@@ -1,14 +1,17 @@
 extends Node
 ## Versioned JSON save storage with a temporary file and rollback-safe replacement.
 
-const SAVE_PATH := "user://saves/slot_0.json"
+const SAVE_DIRECTORY := "user://saves"
 const SAVE_SCHEMA_VERSION := 1
 
 
-func save_game(payload: Dictionary) -> Error:
-	var destination := ProjectSettings.globalize_path(SAVE_PATH)
-	var directory := destination.get_base_dir()
-	var directory_error := DirAccess.make_dir_recursive_absolute(directory)
+func save_game(payload: Dictionary, slot: StringName = &"slot_0") -> Error:
+	var relative_path := _get_save_path(slot)
+	if relative_path.is_empty():
+		return ERR_INVALID_PARAMETER
+
+	var destination := ProjectSettings.globalize_path(relative_path)
+	var directory_error := DirAccess.make_dir_recursive_absolute(destination.get_base_dir())
 	if directory_error != OK and directory_error != ERR_ALREADY_EXISTS:
 		return directory_error
 
@@ -46,8 +49,12 @@ func save_game(payload: Dictionary) -> Error:
 	return OK
 
 
-func load_game() -> Dictionary:
-	var absolute_path := ProjectSettings.globalize_path(SAVE_PATH)
+func load_game(slot: StringName = &"slot_0") -> Dictionary:
+	var relative_path := _get_save_path(slot)
+	if relative_path.is_empty():
+		return {}
+
+	var absolute_path := ProjectSettings.globalize_path(relative_path)
 	if not FileAccess.file_exists(absolute_path):
 		return {}
 
@@ -59,12 +66,19 @@ func load_game() -> Dictionary:
 	return decode_document(file.get_as_text())
 
 
-func has_save() -> bool:
-	return FileAccess.file_exists(ProjectSettings.globalize_path(SAVE_PATH))
+func has_save(slot: StringName = &"slot_0") -> bool:
+	var relative_path := _get_save_path(slot)
+	return not relative_path.is_empty() and FileAccess.file_exists(
+		ProjectSettings.globalize_path(relative_path)
+	)
 
 
-func delete_save() -> Error:
-	var absolute_path := ProjectSettings.globalize_path(SAVE_PATH)
+func delete_save(slot: StringName = &"slot_0") -> Error:
+	var relative_path := _get_save_path(slot)
+	if relative_path.is_empty():
+		return ERR_INVALID_PARAMETER
+
+	var absolute_path := ProjectSettings.globalize_path(relative_path)
 	if not FileAccess.file_exists(absolute_path):
 		return OK
 	return DirAccess.remove_absolute(absolute_path)
@@ -92,6 +106,13 @@ static func decode_document(serialized: String) -> Dictionary:
 	if not payload is Dictionary:
 		return {}
 	return payload.duplicate(true)
+
+
+func _get_save_path(slot: StringName) -> String:
+	var slot_name := String(slot)
+	if not slot_name.is_valid_identifier():
+		return ""
+	return "%s/%s.json" % [SAVE_DIRECTORY, slot_name]
 
 
 func _remove_if_present(path: String) -> void:

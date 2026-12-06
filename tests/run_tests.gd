@@ -3,6 +3,8 @@ extends SceneTree
 
 const GameStateScript = preload("res://scripts/core/game_state.gd")
 const SaveManagerScript = preload("res://scripts/core/save_manager.gd")
+const StateMachineScript = preload("res://scripts/fsm/state_machine.gd")
+const ProbeStateScript = preload("res://tests/fixtures/probe_state.gd")
 
 var _failures := 0
 var _assertions := 0
@@ -14,7 +16,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	_test_game_phase_transitions()
+	_test_state_machine_lifecycle()
 	_test_save_document_round_trip()
+	_test_save_slot_io()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	quit(1 if _failures > 0 else 0)
 
@@ -29,6 +33,27 @@ func _test_game_phase_transitions() -> void:
 	_expect(game_state.transition_to(GameStateScript.Phase.PAUSED), "PLAYING can transition to PAUSED")
 	_expect(game_state.transition_to(GameStateScript.Phase.PLAYING), "PAUSED can resume PLAYING")
 	game_state.free()
+
+
+func _test_state_machine_lifecycle() -> void:
+	var machine := StateMachineScript.new()
+	machine.initial_state = &"Idle"
+	var idle_state := ProbeStateScript.new()
+	idle_state.name = "Idle"
+	var moving_state := ProbeStateScript.new()
+	moving_state.name = "Moving"
+	machine.add_child(idle_state)
+	machine.add_child(moving_state)
+	root.add_child(machine)
+
+	_expect(machine.get_current_state_name() == &"Idle", "FSM enters its configured initial state")
+	_expect(idle_state.enter_count == 1, "initial state receives enter exactly once")
+	_expect(machine.transition_to(&"Moving", {"speed": 5.0}), "FSM accepts a registered state transition")
+	_expect(idle_state.exit_count == 1, "previous state receives exit exactly once")
+	_expect(moving_state.enter_count == 1, "next state receives enter exactly once")
+	_expect(moving_state.last_payload.get("speed", 0.0) == 5.0, "transition payload reaches the next state")
+	_expect(not machine.transition_to(&"Missing"), "FSM rejects unknown states")
+	machine.free()
 
 
 func _test_save_document_round_trip() -> void:
@@ -49,6 +74,20 @@ func _test_save_document_round_trip() -> void:
 	_expect(progress.get("checkpoint", "") == "maintenance", "save document preserves checkpoint")
 	_expect(SaveManagerScript.decode_document("{\"schema_version\":999,\"payload\":{}}").is_empty(), "unsupported save schema is rejected")
 	_expect(SaveManagerScript.decode_document("not-json").is_empty(), "malformed save data is rejected")
+
+
+func _test_save_slot_io() -> void:
+	var manager := SaveManagerScript.new()
+	var slot: StringName = &"ci_test_slot"
+	var payload := {"health": 63, "weapon": "pulse_rifle"}
+	_expect(manager.save_game(payload, slot) == OK, "save slot writes successfully")
+	_expect(manager.has_save(slot), "save slot exists after write")
+	var loaded := manager.load_game(slot)
+	_expect(loaded.get("health", 0) == 63, "save slot restores player data")
+	_expect(loaded.get("weapon", "") == "pulse_rifle", "save slot restores equipped weapon")
+	_expect(manager.delete_save(slot) == OK, "save slot can be deleted")
+	_expect(not manager.has_save(slot), "deleted save slot no longer exists")
+	manager.free()
 
 
 func _expect(condition: bool, description: String) -> void:
