@@ -3,15 +3,28 @@ name: Android APK
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
+      - develop
+      - ci/android-apk-cache
     tags:
       - "v*.*.*"
+    paths:
+      - "project.godot"
+      - "export_presets.cfg"
+      - "scenes/**"
+      - "scripts/**"
+      - "assets/**"
+      - "addons/**"
+      - ".github/actions/setup-godot/**"
+      - ".github/workflows/android-apk.yml"
 
 permissions:
   contents: read
 
 concurrency:
   group: android-apk-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   export:
@@ -77,7 +90,8 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: fist-peron-android-${{ github.ref_name }}
+          name: fist-peron-android-${{ github.ref_name }}-${{ github.sha }}
           path: build/android/FistPeron-debug.apk
           if-no-files-found: error
+          compression-level: 0
           retention-days: 14
