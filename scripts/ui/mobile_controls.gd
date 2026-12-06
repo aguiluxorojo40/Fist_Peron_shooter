@@ -12,6 +12,9 @@ const ACTION_BUTTONS := {
 }
 const MOVEMENT_ACTIONS := ["move_left", "move_right", "move_forward", "move_back"]
 
+## Show the overlay even without touch hardware (desktop layout debugging, tests).
+@export var always_visible := false
+
 var _surface: Control
 var _touches: Dictionary = {}
 var _joystick_finger := -1
@@ -20,36 +23,69 @@ var _player: PlayerController
 
 
 func _ready() -> void:
-	_player = get_tree().get_first_node_in_group("player") as PlayerController
 	_surface = Control.new()
 	_surface.name = "TouchSurface"
 	_surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_surface.draw.connect(_draw_controls)
 	add_child(_surface)
-	visible = OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
+	visible = always_visible or OS.has_feature("android") or OS.has_feature("ios") or DisplayServer.is_touchscreen_available()
 	set_process_input(visible)
+	set_process_unhandled_input(visible)
+	EventBus.gameplay_pause_changed.connect(_on_gameplay_pause_changed)
 
 
 func _exit_tree() -> void:
 	_release_all_actions()
 
 
+## Number of fingers currently owned by the overlay.
+func get_active_touch_count() -> int:
+	return _touches.size()
+
+
+## Drags and releases of fingers this overlay already owns.
 func _input(event: InputEvent) -> void:
 	if not visible:
 		return
 
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
-		if touch.pressed:
-			_begin_touch(touch.index, touch.position)
-		else:
+		if not touch.pressed and _touches.has(touch.index):
 			_end_touch(touch.index)
-		get_viewport().set_input_as_handled()
+			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
 		var drag := event as InputEventScreenDrag
-		_update_touch(drag.index, drag.position, drag.relative)
+		if _touches.has(drag.index):
+			_update_touch(drag.index, drag.position, drag.relative)
+			get_viewport().set_input_as_handled()
+
+
+## New presses only reach here if no Control (menu, pause button) consumed them.
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible or event is not InputEventScreenTouch:
+		return
+	var touch := event as InputEventScreenTouch
+	if touch.pressed:
+		_begin_touch(touch.index, touch.position)
 		get_viewport().set_input_as_handled()
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_PAUSED, NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			_release_all_actions()
+
+
+func _on_gameplay_pause_changed(is_paused: bool) -> void:
+	if is_paused:
+		_release_all_actions()
+
+
+func _get_player() -> PlayerController:
+	if not is_instance_valid(_player):
+		_player = get_tree().get_first_node_in_group("player") as PlayerController
+	return _player
 
 
 func _begin_touch(index: int, position: Vector2) -> void:
@@ -83,8 +119,9 @@ func _update_touch(index: int, position: Vector2, relative: Vector2) -> void:
 		"joystick":
 			_update_joystick(position, get_viewport().get_visible_rect().size)
 		"look":
-			if is_instance_valid(_player):
-				_player.apply_look(relative)
+			var player := _get_player()
+			if player != null:
+				player.apply_look(relative)
 
 
 func _end_touch(index: int) -> void:
@@ -165,3 +202,5 @@ func _release_all_actions() -> void:
 	_touches.clear()
 	_joystick_finger = -1
 	_joystick_vector = Vector2.ZERO
+	if is_instance_valid(_surface):
+		_surface.queue_redraw()
