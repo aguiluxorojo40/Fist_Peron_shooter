@@ -6,6 +6,8 @@ extends Node
 
 const GameStateScript = preload("res://scripts/core/game_state.gd")
 const SaveManagerScript = preload("res://scripts/core/save_manager.gd")
+const AppLifecycleScript = preload("res://scripts/core/app_lifecycle.gd")
+const FakeMouseLifecycleScript = preload("res://tests/fixtures/fake_mouse_lifecycle.gd")
 const StateMachineScript = preload("res://scripts/fsm/state_machine.gd")
 const ProbeStateScript = preload("res://tests/fixtures/probe_state.gd")
 
@@ -23,6 +25,8 @@ func _run() -> void:
 	_test_save_document_round_trip()
 	_test_save_slot_io()
 	_test_dead_player_cannot_shoot()
+	_test_pause_and_app_lifecycle()
+	_test_pause_overlay()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -125,6 +129,101 @@ func _test_dead_player_cannot_shoot() -> void:
 	_expect(weapon.magazine_ammo == magazine_after_death, "dead player cannot fire")
 	_expect(weapon.reserve_ammo == reserve_after_death and weapon.magazine_ammo < full_magazine, "dead player cannot reload")
 	player.free()
+
+
+func _make_lifecycle(start_playing: bool, script: GDScript = AppLifecycleScript) -> Array:
+	var state := GameStateScript.new()
+	if start_playing:
+		state.transition_to(GameStateScript.Phase.LOADING)
+		state.transition_to(GameStateScript.Phase.PLAYING)
+	var lifecycle: Node = script.new()
+	lifecycle.game_state = state
+	get_tree().root.add_child(state)
+	get_tree().root.add_child(lifecycle)
+	return [state, lifecycle]
+
+
+func _free_lifecycle(pair: Array) -> void:
+	get_tree().paused = false
+	pair[1].free()
+	pair[0].free()
+
+
+func _test_pause_and_app_lifecycle() -> void:
+	var pair := _make_lifecycle(true)
+	var state: Node = pair[0]
+	var lifecycle: Node = pair[1]
+	var paused_events: Array[bool] = []
+	EventBus.gameplay_pause_changed.connect(func(is_paused: bool) -> void: paused_events.append(is_paused))
+
+	_expect(lifecycle.request_pause(), "PLAYING can be paused")
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED and get_tree().paused, "pause sets PAUSED and pauses the tree")
+	_expect(not lifecycle.request_pause(), "pausing twice is rejected")
+	_expect(lifecycle.request_resume() and not get_tree().paused, "resume leaves PAUSED and unpauses the tree")
+	_expect(not lifecycle.request_resume(), "resuming while playing is rejected")
+	_expect(paused_events == [true, false], "EventBus.gameplay_pause_changed reports pause then resume")
+
+	# Android: backgrounding pauses and releases stuck input; returning does not auto-resume.
+	Input.action_press("fire")
+	Input.action_press("move_forward")
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "backgrounding the app pauses the game")
+	_expect(not Input.is_action_pressed("fire") and not Input.is_action_pressed("move_forward"), "backgrounding releases held input actions")
+	Input.action_press("fire")
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "returning to the app keeps the game paused")
+	_expect(not Input.is_action_pressed("fire"), "returning to the app drops input from the interruption")
+
+	# Back button toggles pause instead of quitting.
+	lifecycle.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_expect(state.current_phase == GameStateScript.Phase.PLAYING, "back request resumes from PAUSED")
+	lifecycle.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "back request pauses while PLAYING")
+	lifecycle.request_resume()
+
+	lifecycle.pause_on_focus_loss = false
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_expect(state.current_phase == GameStateScript.Phase.PLAYING, "focus loss is ignored when pause_on_focus_loss is false")
+	lifecycle.pause_on_focus_loss = true
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "focus loss pauses by default")
+	_free_lifecycle(pair)
+
+	var mouse_pair := _make_lifecycle(true, FakeMouseLifecycleScript)
+	var mouse_lifecycle: Node = mouse_pair[1]
+	mouse_lifecycle.fake_mouse_mode = Input.MOUSE_MODE_CAPTURED
+	mouse_lifecycle.request_pause()
+	_expect(mouse_lifecycle.fake_mouse_mode == Input.MOUSE_MODE_VISIBLE, "pause shows the mouse")
+	mouse_lifecycle.request_resume()
+	_expect(mouse_lifecycle.fake_mouse_mode == Input.MOUSE_MODE_CAPTURED, "resume restores the previous mouse mode")
+	_free_lifecycle(mouse_pair)
+
+	var menu_pair := _make_lifecycle(false)
+	_expect(not menu_pair[1].request_pause(), "pause is rejected outside PLAYING")
+	menu_pair[1].notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(not get_tree().paused, "backgrounding outside PLAYING does not pause the tree")
+	_free_lifecycle(menu_pair)
+
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	_expect(player.can_process() and weapon.can_process(), "player and weapon process while running")
+	get_tree().paused = true
+	_expect(not player.can_process() and not weapon.can_process(), "player and weapon stop processing while the tree is paused")
+	get_tree().paused = false
+	player.free()
+
+
+func _test_pause_overlay() -> void:
+	var overlay := (load("res://scenes/ui/pause_overlay.tscn") as PackedScene).instantiate() as PauseOverlay
+	get_tree().root.add_child(overlay)
+	_expect(not overlay.visible, "pause overlay starts hidden")
+	_expect(overlay.process_mode == Node.PROCESS_MODE_ALWAYS, "pause overlay keeps processing while paused")
+	EventBus.gameplay_pause_changed.emit(true)
+	_expect(overlay.visible, "pause overlay appears on pause")
+	EventBus.gameplay_pause_changed.emit(false)
+	_expect(not overlay.visible, "pause overlay hides on resume")
+	overlay.free()
 
 
 func _expect(condition: bool, description: String) -> void:
