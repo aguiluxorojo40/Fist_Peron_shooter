@@ -1,58 +1,89 @@
-# First Person Shooter
+# Fist Peron Shooter
 
-A modular, browser-based first-person shooter focused on maintainable architecture, deterministic gameplay systems, and a scalable rendering pipeline.
+FPS 3D modular construido con **Godot Engine 4.7.2 Stable** y GDScript tipado. El proyecto prioriza sistemas desacoplados, estados explícitos mediante FSM, rendimiento medible y una canalización reproducible de validación y exportación Android.
 
-## Technology direction
+## Requisitos
 
-- JavaScript ES modules
-- WebGL 2 / Three.js for rendering
-- Rapier for physics and collision detection
-- Finite State Machines (FSM) for explicit gameplay state
-- GitHub Actions for continuous integration
+- Godot Engine 4.7.2 Stable (versión estándar, no .NET).
+- Plantillas de exportación oficiales de Godot 4.7.2 para exportar localmente a Android.
+- OpenJDK 17 y Android SDK para exportar a Android desde escritorio.
 
-Dependencies will be introduced with committed lockfiles and verified CI builds.
+## Ejecutar
 
-## Requirements
+1. Clonar el repositorio.
+2. Abrir `project.godot` con Godot 4.7.2.
+3. Permitir la importación inicial de recursos.
+4. Ejecutar el proyecto con F6/F5 o desde el editor.
 
-- Node.js 24+
-- npm 11+
+La escena de inicio está en `scenes/boot/main.tscn`.
 
-## Development
+## Exportación Android en GitHub
 
-```bash
-npm run validate
-```
+La workflow **Android APK** permite generar un APK de depuración desde Actions mediante ejecución manual o al publicar una etiqueta `vX.Y.Z`.
 
-The current commit establishes the application shell and repository quality gates. The rendering engine and gameplay systems will be introduced in subsequent reviewed changes.
+El APK se publica como artefacto descargable durante 14 días. Las plantillas oficiales de Godot y los recursos importados se almacenan en caché, identificados por versión del motor y huella del contenido. Una actualización de Godot invalida automáticamente la caché correspondiente.
 
-## Repository workflow
+La exportación actual es de depuración y no está firmada para distribución en Google Play. La firma de publicación se incorporará cuando se configure un keystore mediante GitHub Actions Secrets. Google Play requiere AAB para nuevas publicaciones.
 
-- `main`: stable, reviewed history.
-- `develop`: integration branch.
-- `feat/*`: new functionality.
-- `fix/*`: bug fixes.
-- `refactor/*`: structural changes without behavior changes.
-- `docs/*`: documentation-only changes.
+## Integración continua
 
-All changes targeting `main` or `develop` should arrive through pull requests and pass required CI checks.
+Cada Pull Request y cada push a `main` o `develop` ejecuta:
 
-## Project structure
+- Importación headless de recursos.
+- Validación de arranque del proyecto.
+- Reutilización de la caché de Godot y de recursos importados.
+
+La validación ordinaria no exporta APK; así evitamos gastar minutos de runner y transferencias de caché en cada cambio.
+
+## Arquitectura
 
 ```text
 .
 ├── .github/
-│   ├── workflows/
-│   ├── ISSUE_TEMPLATE/
-│   └── PULL_REQUEST_TEMPLATE.md
-├── css/
-│   └── Styles.css
-├── js/
-│   └── main.js
-├── index.html
-├── package.json
+│   ├── actions/setup-godot/
+│   └── workflows/
+├── addons/
+├── assets/
+│   ├── animations/
+│   ├── audio/
+│   ├── materials/
+│   ├── models/
+│   └── textures/
+├── docs/architecture/
+├── resources/
+│   ├── enemies/
+│   ├── gameplay/
+│   └── weapons/
+├── scenes/
+│   ├── boot/
+│   ├── enemies/
+│   ├── interactables/
+│   ├── levels/
+│   ├── player/
+│   ├── ui/
+│   └── weapons/
+├── scripts/
+│   ├── ai/
+│   ├── combat/
+│   ├── core/
+│   ├── enemies/
+│   ├── fsm/
+│   ├── player/
+│   ├── portals/
+│   ├── systems/
+│   └── weapons/
+├── tests/
+├── project.godot
 └── README.md
 ```
 
-## License
+## Flujo Git
 
-No license has been assigned yet. All rights remain with the copyright holder until a license is explicitly selected.
+- `main`: versiones estables.
+- `develop`: integración.
+- `feat/*`, `fix/*`, `refactor/*`, `test/*`, `docs/*`, `ci/*`: trabajo aislado.
+- No se fusiona a `main` sin revisión y validaciones correctas.
+
+## Licencia
+
+No se ha asignado una licencia. Todos los derechos permanecen reservados hasta que se decida expresamente.
