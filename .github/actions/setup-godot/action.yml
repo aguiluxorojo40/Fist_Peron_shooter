@@ -16,7 +16,7 @@ runs:
   steps:
     - name: Restore Godot editor cache
       id: godot-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: ${{ runner.temp }}/godot-${{ inputs.version }}
         key: godot-editor-${{ runner.os }}-${{ runner.arch }}-${{ inputs.version }}
@@ -49,7 +49,7 @@ runs:
     - name: Restore export templates cache
       if: inputs.install-templates == 'true'
       id: templates-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v5
       with:
         path: ~/.local/share/godot/export_templates/${{ inputs.version }}.stable
         key: godot-export-templates-${{ runner.os }}-${{ inputs.version }}-android
