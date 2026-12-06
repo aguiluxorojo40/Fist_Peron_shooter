@@ -1,5 +1,8 @@
-extends SceneTree
+extends Node
 ## Lightweight deterministic tests executed by the headless CI runner.
+## Run as a scene (res://tests/test_runner.tscn), never with `--script`: in script mode the
+## autoloads (LogService, ...) are not resolvable, so scripts that reference them fail to
+## compile and their tests are silently skipped.
 
 const GameStateScript = preload("res://scripts/core/game_state.gd")
 const SaveManagerScript = preload("res://scripts/core/save_manager.gd")
@@ -10,7 +13,7 @@ var _failures := 0
 var _assertions := 0
 
 
-func _initialize() -> void:
+func _ready() -> void:
 	call_deferred("_run")
 
 
@@ -20,7 +23,7 @@ func _run() -> void:
 	_test_save_document_round_trip()
 	_test_save_slot_io()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
-	quit(1 if _failures > 0 else 0)
+	get_tree().quit(1 if _failures > 0 else 0)
 
 
 func _test_game_phase_transitions() -> void:
@@ -44,7 +47,7 @@ func _test_state_machine_lifecycle() -> void:
 	moving_state.name = "Moving"
 	machine.add_child(idle_state)
 	machine.add_child(moving_state)
-	root.add_child(machine)
+	get_tree().root.add_child(machine)
 
 	_expect(machine.get_current_state_name() == &"Idle", "FSM enters its configured initial state")
 	_expect(idle_state.enter_count == 1, "initial state receives enter exactly once")
