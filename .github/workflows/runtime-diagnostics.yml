@@ -1,0 +1,38 @@
+name: Runtime diagnostics validation
+
+on:
+  push:
+    branches: [feat/runtime-logging]
+  pull_request:
+    branches: [ci/android-apk-cache]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: runtime-diagnostics-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate Godot diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.7.2
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --import
+
+      - name: Run deterministic tests
+        run: godot --headless --path . --script res://tests/run_tests.gd
+
+      - name: Validate project startup
+        run: godot --headless --path . --quit-after 3
