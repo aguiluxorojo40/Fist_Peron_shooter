@@ -80,7 +80,10 @@ static func encode_document(payload: Dictionary) -> String:
 
 
 static func decode_document(serialized: String) -> Dictionary:
-	var parsed: Variant = JSON.parse_string(serialized)
+	var parser := JSON.new()
+	if parser.parse(serialized) != OK:
+		return {}
+	var parsed: Variant = parser.data
 	if not parsed is Dictionary:
 		return {}
 	if parsed.get("schema_version", -1) != SAVE_SCHEMA_VERSION:

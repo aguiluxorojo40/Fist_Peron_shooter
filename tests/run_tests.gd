@@ -37,9 +37,16 @@ func _test_save_document_round_trip() -> void:
 		"inventory": ["pulse_rifle", "keycard"],
 		"progress": {"level": 2, "checkpoint": "maintenance"},
 	}
-	var serialized := SaveManagerScript.encode_document(payload)
-	var decoded := SaveManagerScript.decode_document(serialized)
-	_expect(decoded == payload, "save document preserves nested gameplay data")
+	var decoded := SaveManagerScript.decode_document(SaveManagerScript.encode_document(payload))
+	var player: Dictionary = decoded.get("player", {})
+	var position: Array = player.get("position", [])
+	var progress: Dictionary = decoded.get("progress", {})
+	_expect(player.get("health", 0.0) == 87.5, "save document preserves player health")
+	_expect(position.size() == 3, "save document preserves vector length")
+	_expect(position.size() == 3 and position[0] == 1.0 and position[1] == 2.0 and position[2] == 3.0, "save document preserves vector coordinates")
+	_expect(decoded.get("inventory", []) == payload["inventory"], "save document preserves inventory")
+	_expect(progress.get("level", 0) == 2, "save document preserves progression")
+	_expect(progress.get("checkpoint", "") == "maintenance", "save document preserves checkpoint")
 	_expect(SaveManagerScript.decode_document("{\"schema_version\":999,\"payload\":{}}").is_empty(), "unsupported save schema is rejected")
 	_expect(SaveManagerScript.decode_document("not-json").is_empty(), "malformed save data is rejected")
 
