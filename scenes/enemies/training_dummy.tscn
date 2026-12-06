@@ -1,0 +1,21 @@
+[gd_scene load_steps=5 format=3]
+[ext_resource type="Script" path="res://scripts/enemies/training_dummy.gd" id="1_enemy"]
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_enemy"]
+radius = 0.48
+height = 1.9
+[sub_resource type="CapsuleShape3D" id="CapsuleShape_enemy"]
+radius = 0.48
+height = 1.9
+[sub_resource type="StandardMaterial3D" id="Material_enemy"]
+albedo_color = Color(0.78, 0.16, 0.12, 1)
+metallic = 0.15
+roughness = 0.55
+[node name="TrainingDummy" type="CharacterBody3D" groups=["enemies"]]
+script = ExtResource("1_enemy")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.95, 0)
+shape = SubResource("CapsuleShape_enemy")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.95, 0)
+mesh = SubResource("CapsuleMesh_enemy")
+surface_material_override/0 = SubResource("Material_enemy")

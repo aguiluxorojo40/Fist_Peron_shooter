@@ -1,0 +1,61 @@
+[gd_scene load_steps=10 format=3]
+[ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="1_player"]
+[ext_resource type="PackedScene" path="res://scenes/enemies/training_dummy.tscn" id="2_enemy"]
+[ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="3_hud"]
+[sub_resource type="BoxMesh" id="BoxMesh_floor"]
+size = Vector3(32, 1, 32)
+[sub_resource type="BoxShape3D" id="BoxShape_floor"]
+size = Vector3(32, 1, 32)
+[sub_resource type="BoxMesh" id="BoxMesh_wall"]
+size = Vector3(32, 4, 1)
+[sub_resource type="BoxShape3D" id="BoxShape_wall"]
+size = Vector3(32, 4, 1)
+[sub_resource type="StandardMaterial3D" id="Material_floor"]
+albedo_color = Color(0.12, 0.15, 0.19, 1)
+roughness = 0.92
+[sub_resource type="StandardMaterial3D" id="Material_wall"]
+albedo_color = Color(0.2, 0.25, 0.31, 1)
+roughness = 0.86
+[node name="TestArena" type="Node3D"]
+[node name="Floor" type="StaticBody3D" parent="."]
+position = Vector3(0, -0.5, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Floor"]
+shape = SubResource("BoxShape_floor")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Floor"]
+mesh = SubResource("BoxMesh_floor")
+surface_material_override/0 = SubResource("Material_floor")
+[node name="NorthWall" type="StaticBody3D" parent="."]
+position = Vector3(0, 2, -16)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="NorthWall"]
+shape = SubResource("BoxShape_wall")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="NorthWall"]
+mesh = SubResource("BoxMesh_wall")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="SouthWall" type="StaticBody3D" parent="."]
+position = Vector3(0, 2, 16)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="SouthWall"]
+shape = SubResource("BoxShape_wall")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="SouthWall"]
+mesh = SubResource("BoxMesh_wall")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="WestWall" type="StaticBody3D" parent="."]
+position = Vector3(-16, 2, 0)
+rotation_degrees = Vector3(0, 90, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="WestWall"]
+shape = SubResource("BoxShape_wall")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="WestWall"]
+mesh = SubResource("BoxMesh_wall")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="EastWall" type="StaticBody3D" parent="."]
+position = Vector3(16, 2, 0)
+rotation_degrees = Vector3(0, 90, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="EastWall"]
+shape = SubResource("BoxShape_wall")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="EastWall"]
+mesh = SubResource("BoxMesh_wall")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Player" parent="." instance=ExtResource("1_player")]
+position = Vector3(0, 0, 8)
+[node name="TrainingDummy" parent="." instance=ExtResource("2_enemy")]
+position = Vector3(0, 0, -7)
+[node name="HUD" parent="." instance=ExtResource("3_hud")]

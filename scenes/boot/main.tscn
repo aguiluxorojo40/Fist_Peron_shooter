@@ -1,23 +1,18 @@
-[gd_scene load_steps=3 format=3]
-
+[gd_scene load_steps=4 format=3]
 [ext_resource type="Script" path="res://scripts/core/game.gd" id="1_game"]
-
+[ext_resource type="PackedScene" path="res://scenes/levels/test_arena.tscn" id="2_arena"]
 [sub_resource type="Environment" id="Environment_default"]
 background_mode = 1
 background_color = Color(0.035, 0.045, 0.065, 1)
 ambient_light_source = 3
 ambient_light_color = Color(0.48, 0.54, 0.68, 1)
 ambient_light_energy = 0.35
-
 [node name="Game" type="Node3D"]
 script = ExtResource("1_game")
-
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_default")
-
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-55, -25, 0)
 light_energy = 1.2
 shadow_enabled = true
-
-[node name="Arena" type="Node3D" parent="."]
+[node name="TestArena" parent="." instance=ExtResource("2_arena")]

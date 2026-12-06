@@ -1,0 +1,30 @@
+[gd_scene load_steps=7 format=3]
+[ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
+[ext_resource type="Script" path="res://scripts/fsm/state_machine.gd" id="2_fsm"]
+[ext_resource type="Script" path="res://scripts/player/states/grounded_idle.gd" id="3_idle"]
+[ext_resource type="Script" path="res://scripts/player/states/grounded_move.gd" id="4_move"]
+[ext_resource type="Script" path="res://scripts/player/states/airborne.gd" id="5_air"]
+[ext_resource type="PackedScene" path="res://scenes/weapons/pulse_rifle.tscn" id="6_weapon"]
+[sub_resource type="CapsuleShape3D" id="CapsuleShape_player"]
+radius = 0.38
+height = 1.8
+[node name="Player" type="CharacterBody3D" groups=["player"]]
+script = ExtResource("1_player")
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+position = Vector3(0, 0.9, 0)
+shape = SubResource("CapsuleShape_player")
+[node name="Head" type="Node3D" parent="."]
+position = Vector3(0, 1.58, 0)
+[node name="Camera3D" type="Camera3D" parent="Head"]
+current = true
+near = 0.05
+[node name="PulseRifle" parent="Head/Camera3D" instance=ExtResource("6_weapon")]
+[node name="StateMachine" type="Node" parent="."]
+script = ExtResource("2_fsm")
+initial_state = &"Idle"
+[node name="Idle" type="Node" parent="StateMachine"]
+script = ExtResource("3_idle")
+[node name="Moving" type="Node" parent="StateMachine"]
+script = ExtResource("4_move")
+[node name="Airborne" type="Node" parent="StateMachine"]
+script = ExtResource("5_air")

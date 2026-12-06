@@ -1,80 +1,50 @@
 # Fist Peron Shooter
 
-FPS 3D modular construido con **Godot Engine 4.7.2 Stable** y GDScript tipado. El proyecto prioriza sistemas desacoplados, FSM independientes, rendimiento medible y una canalización reproducible de validación y exportación Android.
+FPS modular en Godot Engine 4.7.2 Stable y GDScript. La rama de integración contiene el primer vertical slice jugable: arena 3D, jugador en primera persona, locomoción FSM, arma hitscan, enemigo de entrenamiento y HUD reactivo.
 
 ## Requisitos
 
-- Godot Engine 4.7.2 Stable (versión estándar, no .NET).
-- Plantillas de exportación oficiales de Godot 4.7.2 para exportar localmente a Android.
-- OpenJDK 17 y Android SDK para exportar a Android desde escritorio.
+- Godot Engine 4.7.2 Stable (versión estándar).
+- Plantillas oficiales de exportación 4.7.2 para exportar localmente a Android.
 
 ## Ejecutar
 
-1. Clonar el repositorio.
-2. Abrir `project.godot` con Godot 4.7.2.
-3. Permitir la importación inicial de recursos.
-4. Ejecutar el proyecto con F6/F5 o desde el editor.
+Abrir `project.godot` con Godot 4.7.2 y ejecutar la escena principal.
 
-La escena de inicio está en `scenes/boot/main.tscn`.
+## Controles de escritorio
 
-## Arquitectura actual
+| Acción | Control |
+|---|---|
+| Movimiento | WASD |
+| Mirar | Ratón |
+| Saltar | Espacio |
+| Correr | Mayús |
+| Disparar | Botón izquierdo |
+| Recargar | R |
+| Liberar/capturar ratón | Escape / clic |
 
-- `GameState`: fases globales y transiciones legales del runtime.
-- `EventBus`: notificaciones realmente transversales; no sustituye señales locales.
-- `SceneManager`: punto único de entrada para cambios de escena.
-- `SaveManager`: persistencia JSON versionada con escritura temporal y rollback.
-- `StateMachine` / `FsmState`: base reutilizable para FSM independientes de jugador, armas y enemigos.
+## Arquitectura
 
-Las entidades de gameplay mantendrán sus datos y estados locales. No se introducirán singletons para lógica específica de actores.
+- `PlayerController`: orientación de cámara, input, movimiento físico y salud.
+- `StateMachine`: estados `Idle`, `Moving` y `Airborne`.
+- `HitscanWeapon`: cadencia, munición y consultas de impacto.
+- `TrainingDummy`: persecución, ataque a corta distancia y salud.
+- `HUD`: observa señales de salud y munición.
+- `GameState`, `EventBus`, `SceneManager`, `SaveManager`: servicios globales de runtime.
 
-## Estructura
+Los sistemas específicos de entidades permanecen locales; el EventBus no sustituye señales directas. La arena y sus modelos son blockout geométrico, no arte final.
 
-```text
-.
-├── .github/
-│   ├── actions/setup-godot/
-│   └── workflows/
-├── assets/
-├── docs/architecture/
-├── resources/
-├── scenes/
-│   ├── boot/
-│   ├── enemies/
-│   ├── interactables/
-│   ├── levels/
-│   ├── player/
-│   ├── ui/
-│   └── weapons/
-├── scripts/
-│   ├── core/
-│   ├── enemies/
-│   ├── fsm/
-│   ├── player/
-│   ├── portals/
-│   ├── systems/
-│   └── weapons/
-├── tests/
-├── export_presets.cfg
-└── project.godot
-```
+## CI y Android
 
-Las carpetas de contenido se crearán cuando incorporen recursos reales; no se versionan directorios vacíos como decoración.
+Cada PR y push a `main`/`develop` valida importación, pruebas headless y arranque. El editor Godot y los recursos importados se almacenan en caché por versión y huella de fuentes.
 
-## Integración continua y caché
-
-Cada Pull Request y cada push a `main` o `develop` ejecuta importación headless, pruebas deterministas y validación de arranque. La caché del editor Godot se fija a la versión exacta; los recursos importados usan una clave basada en la huella de los archivos fuente.
-
-La validación ordinaria no exporta APK. La workflow **Android APK** se ejecuta manualmente o mediante etiqueta `vX.Y.Z`, reutiliza las plantillas oficiales y publica un APK de depuración como artefacto durante 14 días.
-
-La exportación Android aún debe validarse de extremo a extremo. El APK de depuración no es una publicación firmada para Google Play; para nuevas publicaciones en Play se preparará una workflow AAB con firma protegida mediante GitHub Actions Secrets.
+La exportación Android debug está separada de CI y se ejecuta manualmente o por etiqueta de versión. Todavía debe validarse de extremo a extremo. El input táctil y la interfaz adaptativa son el siguiente bloque de trabajo antes de considerar Android listo.
 
 ## Flujo Git
 
-- `main`: versiones estables.
+- `main`: estable.
 - `develop`: integración.
-- `feat/*`, `fix/*`, `refactor/*`, `test/*`, `docs/*`, `ci/*`: trabajo aislado.
-- No se fusiona a `main` sin revisión y validaciones correctas.
+- Trabajo en ramas `feat/*`, `fix/*`, `test/*`, `docs/*`, `ci/*`.
+- No se fusiona sin revisión y validaciones correctas.
 
-## Licencia
-
-No se ha asignado una licencia. Todos los derechos permanecen reservados hasta que se decida expresamente.
+No se ha asignado una licencia al proyecto.

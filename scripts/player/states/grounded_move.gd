@@ -1,0 +1,10 @@
+extends FsmState
+var _player: PlayerController
+func enter(_previous_state: StringName, _payload: Dictionary = {}) -> void:
+ _player = get_parent().get_parent() as PlayerController
+func physics_update(delta: float) -> void:
+ _player.physics_step(delta)
+ if not _player.is_on_floor():
+  transition_requested.emit(&"Airborne", {})
+ elif not _player.has_movement_intent():
+  transition_requested.emit(&"Idle", {})
