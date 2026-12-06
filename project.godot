@@ -4,6 +4,7 @@ config_version=5
 [application]
 config/name="Fist Peron Shooter"
 run/main_scene="res://scenes/boot/main.tscn"
+config/quit_on_go_back=false
 config/features=PackedStringArray("4.7", "GL Compatibility")
 [autoload]
 LogService="*res://scripts/core/log_service.gd"
@@ -11,6 +12,7 @@ EventBus="*res://scripts/core/event_bus.gd"
 GameState="*res://scripts/core/game_state.gd"
 SceneManager="*res://scripts/core/scene_manager.gd"
 SaveManager="*res://scripts/core/save_manager.gd"
+AppLifecycle="*res://scripts/core/app_lifecycle.gd"
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720
