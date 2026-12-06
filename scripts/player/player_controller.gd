@@ -33,10 +33,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var motion := event as InputEventMouseMotion
-		rotate_y(-motion.relative.x * MOUSE_SENSITIVITY)
-		head.rotate_x(-motion.relative.y * MOUSE_SENSITIVITY)
-		head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
+		apply_look((event as InputEventMouseMotion).relative)
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
@@ -45,6 +42,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func is_alive() -> bool:
 	return current_health > 0.0
+
+
+func apply_look(relative: Vector2) -> void:
+	rotate_y(-relative.x * MOUSE_SENSITIVITY)
+	head.rotate_x(-relative.y * MOUSE_SENSITIVITY)
+	head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
 
 
 func get_movement_input() -> Vector2:
