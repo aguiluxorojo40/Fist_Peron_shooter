@@ -41,8 +41,10 @@ runs:
       env:
         GODOT_VERSION: ${{ inputs.version }}
       run: |
-        echo "${RUNNER_TEMP}/godot-${GODOT_VERSION}/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_PATH"
-        echo "GODOT_BIN=${RUNNER_TEMP}/godot-${GODOT_VERSION}/Godot_v${GODOT_VERSION}-stable_linux.x86_64" >> "$GITHUB_ENV"
+        godot_dir="${RUNNER_TEMP}/godot-${GODOT_VERSION}"
+        ln -sf "$godot_dir/Godot_v${GODOT_VERSION}-stable_linux.x86_64" "$godot_dir/godot"
+        echo "$godot_dir" >> "$GITHUB_PATH"
+        echo "GODOT_BIN=$godot_dir/godot" >> "$GITHUB_ENV"
 
     - name: Restore export templates cache
       if: inputs.install-templates == 'true'
