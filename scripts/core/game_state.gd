@@ -11,7 +11,7 @@ enum Phase {
 
 signal phase_changed(previous_phase: Phase, current_phase: Phase)
 
-var current_phase: Phase = Phase.BOOT
+var current_phase: Phase = Phase.BOOT:
 	set(value):
 		if value == current_phase:
 			return
