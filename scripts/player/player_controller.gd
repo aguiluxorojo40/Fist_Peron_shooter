@@ -1,59 +1,87 @@
 class_name PlayerController
 extends CharacterBody3D
+
 signal health_changed(current: float, maximum: float)
+
 const MOUSE_SENSITIVITY := 0.0018
 const GRAVITY := 22.0
+
 @export var walk_speed := 5.2
 @export var sprint_speed := 8.0
 @export var jump_velocity := 7.0
 @export var acceleration := 24.0
 @export var air_control := 0.35
 @export var maximum_health := 100.0
+
 @onready var head: Node3D = $Head
+
 var current_health: float
 
+
 func _ready() -> void:
- add_to_group("player")
- current_health = maximum_health
- health_changed.emit(current_health, maximum_health)
- Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	add_to_group("player")
+	maximum_health = maxf(maximum_health, 1.0)
+	current_health = maximum_health
+	health_changed.emit(current_health, maximum_health)
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
 
 func _unhandled_input(event: InputEvent) -> void:
- if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-  var motion := event as InputEventMouseMotion
-  rotate_y(-motion.relative.x * MOUSE_SENSITIVITY)
-  head.rotate_x(-motion.relative.y * MOUSE_SENSITIVITY)
-  head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
- elif event.is_action_pressed("ui_cancel"):
-  Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
- elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
-  Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	if current_health <= 0.0:
+		return
+
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		var motion := event as InputEventMouseMotion
+		rotate_y(-motion.relative.x * MOUSE_SENSITIVITY)
+		head.rotate_x(-motion.relative.y * MOUSE_SENSITIVITY)
+		head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
+	elif event.is_action_pressed("ui_cancel"):
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
 
 func get_movement_input() -> Vector2:
- return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+
 
 func has_movement_intent() -> bool:
- return get_movement_input().length_squared() > 0.01
+	return get_movement_input().length_squared() > 0.01
+
 
 func physics_step(delta: float) -> void:
- var input_vector := get_movement_input()
- var direction := (global_transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
- var speed := sprint_speed if Input.is_action_pressed("sprint") else walk_speed
- var control := 1.0 if is_on_floor() else air_control
- velocity.x = move_toward(velocity.x, direction.x * speed, acceleration * control * delta)
- velocity.z = move_toward(velocity.z, direction.z * speed, acceleration * control * delta)
- if is_on_floor():
-  velocity.y = jump_velocity if Input.is_action_just_pressed("jump") else 0.0
- else:
-  velocity.y -= GRAVITY * delta
- move_and_slide()
+	if current_health <= 0.0:
+		return
+
+	var input_vector := get_movement_input()
+	var direction := (global_transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
+	var speed := sprint_speed if Input.is_action_pressed("sprint") else walk_speed
+	var control := 1.0 if is_on_floor() else air_control
+
+	velocity.x = move_toward(velocity.x, direction.x * speed, acceleration * control * delta)
+	velocity.z = move_toward(velocity.z, direction.z * speed, acceleration * control * delta)
+
+	if is_on_floor():
+		velocity.y = jump_velocity if Input.is_action_just_pressed("jump") else 0.0
+	else:
+		velocity.y -= GRAVITY * delta
+
+	move_and_slide()
+
 
 func take_damage(amount: float) -> void:
- if amount <= 0.0 or current_health <= 0.0:
-  return
- current_health = maxf(current_health - amount, 0.0)
- health_changed.emit(current_health, maximum_health)
- if current_health <= 0.0:
-  Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-  set_physics_process(false)
-  set_process_unhandled_input(false)
+	if amount <= 0.0 or current_health <= 0.0:
+		return
+
+	current_health = maxf(current_health - amount, 0.0)
+	health_changed.emit(current_health, maximum_health)
+
+	if current_health <= 0.0:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		var state_machine := get_node_or_null("StateMachine") as StateMachine
+		if state_machine != null:
+			state_machine.set_physics_process(false)
+			state_machine.set_process(false)
+			state_machine.set_process_unhandled_input(false)
+		set_physics_process(false)
+		set_process_unhandled_input(false)
