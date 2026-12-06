@@ -13,19 +13,23 @@ func save_game(payload: Dictionary, slot: StringName = &"slot_0") -> Error:
 	var destination := ProjectSettings.globalize_path(relative_path)
 	var directory_error := DirAccess.make_dir_recursive_absolute(destination.get_base_dir())
 	if directory_error != OK and directory_error != ERR_ALREADY_EXISTS:
+		LogService.error("Save directory creation failed", {"error_code": directory_error})
 		return directory_error
 
 	var temporary := destination + ".tmp"
 	var backup := destination + ".bak"
 	var file := FileAccess.open(temporary, FileAccess.WRITE)
 	if file == null:
-		return FileAccess.get_open_error()
+		var open_error := FileAccess.get_open_error()
+		LogService.error("Save file could not be opened", {"path": temporary, "error_code": open_error})
+		return open_error
 
 	file.store_string(encode_document(payload))
 	file.flush()
 	var write_error := file.get_error()
 	file.close()
 	if write_error != OK:
+		LogService.error("Save file write failed", {"path": temporary, "error_code": write_error})
 		_remove_if_present(temporary)
 		return write_error
 
@@ -39,6 +43,7 @@ func save_game(payload: Dictionary, slot: StringName = &"slot_0") -> Error:
 
 	var commit_error := DirAccess.rename_absolute(temporary, destination)
 	if commit_error != OK:
+		LogService.error("Save commit failed", {"path": destination, "error_code": commit_error})
 		if had_previous_save:
 			DirAccess.rename_absolute(backup, destination)
 		_remove_if_present(temporary)
@@ -60,6 +65,7 @@ func load_game(slot: StringName = &"slot_0") -> Dictionary:
 
 	var file := FileAccess.open(absolute_path, FileAccess.READ)
 	if file == null:
+		LogService.error("Unable to open save file", {"error_code": FileAccess.get_open_error()})
 		push_error("Unable to open save file: %s" % FileAccess.get_open_error())
 		return {}
 

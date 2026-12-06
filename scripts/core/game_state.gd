@@ -16,6 +16,7 @@ var current_phase: Phase = Phase.BOOT:
 		if value == current_phase:
 			return
 		if not _is_transition_allowed(current_phase, value):
+			LogService.warning("Rejected game phase transition", {"from": Phase.keys()[current_phase], "to": Phase.keys()[value]})
 			push_warning("Rejected game phase transition: %s -> %s" % [
 				Phase.keys()[current_phase],
 				Phase.keys()[value],
@@ -27,6 +28,7 @@ var current_phase: Phase = Phase.BOOT:
 
 
 func transition_to(next_phase: Phase) -> bool:
+	LogService.debug("Game phase transition requested", {"from": Phase.keys()[current_phase], "to": Phase.keys()[next_phase]})
 	if next_phase == current_phase or not _is_transition_allowed(current_phase, next_phase):
 		return false
 	current_phase = next_phase
