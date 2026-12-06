@@ -12,15 +12,31 @@ signal ammunition_changed(magazine: int, reserve: int)
 var magazine_ammo: int
 var reserve_ammo: int
 var _next_fire_time_usec := 0
+var _active := true
+var _shooter: CollisionObject3D
 
 
 func _ready() -> void:
 	magazine_ammo = maxi(magazine_capacity, 0)
 	reserve_ammo = maxi(starting_reserve, 0)
 	ammunition_changed.emit(magazine_ammo, reserve_ammo)
+	_shooter = _find_shooter()
+	if _shooter != null and _shooter.has_signal(&"died"):
+		_shooter.connect(&"died", _on_shooter_died)
+
+
+## A disabled weapon neither fires nor reloads (e.g. its owner is dead).
+func set_active(active: bool) -> void:
+	_active = active
+
+
+func is_active() -> bool:
+	return _active
 
 
 func _process(_delta: float) -> void:
+	if not _active:
+		return
 	if Input.is_action_just_pressed("reload"):
 		reload()
 	if Input.is_action_pressed("fire"):
@@ -28,7 +44,7 @@ func _process(_delta: float) -> void:
 
 
 func fire() -> void:
-	if magazine_ammo <= 0:
+	if not _active or magazine_ammo <= 0:
 		return
 
 	var camera := get_parent() as Camera3D
@@ -49,9 +65,8 @@ func fire() -> void:
 		camera.global_position,
 		camera.global_position - camera.global_basis.z * maxf(range, 0.0)
 	)
-	var shooter := camera.get_parent().get_parent() as CollisionObject3D
-	if shooter != null:
-		query.exclude = [shooter.get_rid()]
+	if _shooter != null:
+		query.exclude = [_shooter.get_rid()]
 
 	var hit := camera.get_world_3d().direct_space_state.intersect_ray(query)
 	if hit.is_empty():
@@ -63,10 +78,23 @@ func fire() -> void:
 
 
 func reload() -> void:
-	if magazine_ammo >= magazine_capacity or reserve_ammo <= 0:
+	if not _active or magazine_ammo >= magazine_capacity or reserve_ammo <= 0:
 		return
 
 	var loaded := mini(magazine_capacity - magazine_ammo, reserve_ammo)
 	magazine_ammo += loaded
 	reserve_ammo -= loaded
 	ammunition_changed.emit(magazine_ammo, reserve_ammo)
+
+
+func _find_shooter() -> CollisionObject3D:
+	var node := get_parent()
+	while node != null:
+		if node is CollisionObject3D:
+			return node as CollisionObject3D
+		node = node.get_parent()
+	return null
+
+
+func _on_shooter_died() -> void:
+	set_active(false)
