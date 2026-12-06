@@ -3,9 +3,8 @@
 ## Branching
 
 - Branch from `develop` for normal feature work.
-- Use `feat/<short-name>`, `fix/<short-name>`, `refactor/<short-name>`, or `docs/<short-name>`.
-- Keep pull requests focused and reasonably small.
-- Do not push feature work directly to `main` or `develop`.
+- Use `feat/*`, `fix/*`, `refactor/*`, `test/*`, `docs/*`, or `ci/*`.
+- Keep pull requests focused and do not push feature work directly to `main` or `develop`.
 
 ## Commits
 
@@ -15,21 +14,18 @@ Use Conventional Commits:
 <type>(<scope>): <imperative summary>
 ```
 
-Common types: `feat`, `fix`, `refactor`, `perf`, `test`, `docs`, `build`, and `chore`.
-
 ## Quality gates
 
 Before requesting review:
 
-1. Run `npm run validate`.
-2. Keep changes formatted and free of unrelated edits.
-3. Add or update tests for behavior changes.
-4. Update documentation when architecture or workflows change.
+1. Open the project with the pinned Godot 4.7.2 Stable editor.
+2. Allow imports to finish.
+3. Run the project and check the Output panel for errors.
+4. Add or update tests for gameplay behavior changes.
+5. Update architecture documentation when a system boundary or engine decision changes.
 
-## Pull requests
+GitHub Actions performs headless import and startup validation on pull requests and pushes to integration branches.
 
-- Explain the motivation and implementation.
-- Link related issues.
-- Include test evidence.
-- Call out performance, compatibility, or security implications.
-- Do not merge while required checks are failing.
+## Android builds
+
+Use the **Android APK** workflow for manual test builds. APKs from this workflow are debug builds and are not release-signed. Never commit keystores, passwords, Android SDK installations, or generated exports.

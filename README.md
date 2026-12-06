@@ -1,58 +1,50 @@
-# First Person Shooter
+# Fist Peron Shooter
 
-A modular, browser-based first-person shooter focused on maintainable architecture, deterministic gameplay systems, and a scalable rendering pipeline.
+FPS modular en Godot Engine 4.7.2 Stable y GDScript. La rama de integración contiene el primer vertical slice jugable: arena 3D, jugador en primera persona, locomoción FSM, arma hitscan, enemigo de entrenamiento y HUD reactivo.
 
-## Technology direction
+## Requisitos
 
-- JavaScript ES modules
-- WebGL 2 / Three.js for rendering
-- Rapier for physics and collision detection
-- Finite State Machines (FSM) for explicit gameplay state
-- GitHub Actions for continuous integration
+- Godot Engine 4.7.2 Stable (versión estándar).
+- Plantillas oficiales de exportación 4.7.2 para exportar localmente a Android.
 
-Dependencies will be introduced with committed lockfiles and verified CI builds.
+## Ejecutar
 
-## Requirements
+Abrir `project.godot` con Godot 4.7.2 y ejecutar la escena principal.
 
-- Node.js 24+
-- npm 11+
+## Controles de escritorio
 
-## Development
+| Acción | Control |
+|---|---|
+| Movimiento | WASD |
+| Mirar | Ratón |
+| Saltar | Espacio |
+| Correr | Mayús |
+| Disparar | Botón izquierdo |
+| Recargar | R |
+| Liberar/capturar ratón | Escape / clic |
 
-```bash
-npm run validate
-```
+## Arquitectura
 
-The current commit establishes the application shell and repository quality gates. The rendering engine and gameplay systems will be introduced in subsequent reviewed changes.
+- `PlayerController`: orientación de cámara, input, movimiento físico y salud.
+- `StateMachine`: estados `Idle`, `Moving` y `Airborne`.
+- `HitscanWeapon`: cadencia, munición y consultas de impacto.
+- `TrainingDummy`: persecución, ataque a corta distancia y salud.
+- `HUD`: observa señales de salud y munición.
+- `GameState`, `EventBus`, `SceneManager`, `SaveManager`: servicios globales de runtime.
 
-## Repository workflow
+Los sistemas específicos de entidades permanecen locales; el EventBus no sustituye señales directas. La arena y sus modelos son blockout geométrico, no arte final.
 
-- `main`: stable, reviewed history.
-- `develop`: integration branch.
-- `feat/*`: new functionality.
-- `fix/*`: bug fixes.
-- `refactor/*`: structural changes without behavior changes.
-- `docs/*`: documentation-only changes.
+## CI y Android
 
-All changes targeting `main` or `develop` should arrive through pull requests and pass required CI checks.
+Cada PR y push a `main`/`develop` valida importación, pruebas headless y arranque. El editor Godot y los recursos importados se almacenan en caché por versión y huella de fuentes.
 
-## Project structure
+La exportación Android debug está separada de CI y se ejecuta manualmente o por etiqueta de versión. Todavía debe validarse de extremo a extremo. El input táctil y la interfaz adaptativa son el siguiente bloque de trabajo antes de considerar Android listo.
 
-```text
-.
-├── .github/
-│   ├── workflows/
-│   ├── ISSUE_TEMPLATE/
-│   └── PULL_REQUEST_TEMPLATE.md
-├── css/
-│   └── Styles.css
-├── js/
-│   └── main.js
-├── index.html
-├── package.json
-└── README.md
-```
+## Flujo Git
 
-## License
+- `main`: estable.
+- `develop`: integración.
+- Trabajo en ramas `feat/*`, `fix/*`, `test/*`, `docs/*`, `ci/*`.
+- No se fusiona sin revisión y validaciones correctas.
 
-No license has been assigned yet. All rights remain with the copyright holder until a license is explicitly selected.
+No se ha asignado una licencia al proyecto.

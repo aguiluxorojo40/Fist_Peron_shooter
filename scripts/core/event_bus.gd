@@ -1,0 +1,11 @@
+extends Node
+## Global signals shared by otherwise decoupled gameplay systems.
+
+signal scene_transition_started(target_path: String)
+signal scene_transition_completed(active_path: String)
+signal scene_transition_failed(target_path: String, error_code: int)
+
+signal player_health_changed(current: float, maximum: float)
+signal weapon_ammo_changed(current: int, reserve: int)
+signal interaction_prompt_changed(prompt: String, visible: bool)
+signal gameplay_pause_changed(is_paused: bool)

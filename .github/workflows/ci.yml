@@ -1,37 +1,46 @@
-name: CI
+name: Godot CI
 
 on:
   pull_request:
-    branches:
-      - main
-      - develop
+    branches: [main, develop]
   push:
-    branches:
-      - main
-      - develop
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: godot-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  quality:
-    name: JavaScript quality gates
+  validate:
+    name: Godot project validation
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
+    timeout-minutes: 15
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v5
+      - name: Set up Godot
+        uses: ./.github/actions/setup-godot
         with:
-          node-version-file: .nvmrc
+          version: 4.7.2
 
-      - name: Validate source and tests
-        run: npm run validate
+      - name: Restore imported resource cache
+        uses: actions/cache@v5
+        with:
+          path: .godot/
+          key: godot-import-${{ runner.os }}-4.7.2-${{ hashFiles('project.godot', '**/*.tscn', '**/*.gd', '**/*.tres', '**/*.res', 'assets/**/*') }}
+          restore-keys: |
+            godot-import-${{ runner.os }}-4.7.2-
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --import
+
+      - name: Run deterministic tests
+        run: godot --headless --path . --script res://tests/run_tests.gd
+
+      - name: Validate project startup
+        run: godot --headless --path . --quit-after 3

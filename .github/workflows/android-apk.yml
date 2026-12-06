@@ -1,0 +1,96 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - develop
+      - ci/android-apk-cache
+    tags:
+      - "v*.*.*"
+    paths:
+      - "project.godot"
+      - "export_presets.cfg"
+      - "scenes/**"
+      - "scripts/**"
+      - "assets/**"
+      - "addons/**"
+      - ".github/actions/setup-godot/**"
+      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  export:
+    name: Export Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Godot and cached export templates
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.7.2
+          install-templates: "true"
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      - name: Configure Android SDK paths for Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.config/godot"
+          java_home="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+          cat > "${HOME}/.config/godot/editor_settings-4.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/java_sdk_path = "${java_home}"
+          EOF
+
+      - name: Restore imported resource cache
+        uses: actions/cache@v5
+        with:
+          path: .godot/
+          key: godot-import-${{ runner.os }}-4.7.2-${{ hashFiles('project.godot', '**/*.tscn', '**/*.gd', '**/*.tres', '**/*.res', 'assets/**/*') }}
+          restore-keys: |
+            godot-import-${{ runner.os }}-4.7.2-
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --import
+
+      - name: Export debug APK
+        run: |
+          mkdir -p build/android
+          godot --headless --path . --export-debug "Android" build/android/FistPeron-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fist-peron-android-${{ github.run_id }}-${{ github.sha }}
+          path: build/android/FistPeron-debug.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

@@ -1,31 +1,27 @@
-# Dependencies
-node_modules/
-.pnp/
-.pnp.*
+# Godot generated/imported data
+.godot/
+.import/
+.export/
 
-# Build output
-dist/
-build/
-coverage/
+# Exported builds
+/build/
+/dist/
+/export/
 
-# Environment and secrets
+# Android signing material and local configuration
+*.keystore
+*.jks
+android/
 .env
 .env.*
-!.env.example
 
-# Logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-pnpm-debug.log*
-
-# IDE and OS
-.vscode/*
-!.vscode/extensions.json
+# IDE and operating system
+.vscode/
 .idea/
 .DS_Store
 Thumbs.db
 
-# Temporary files
+# Logs and temporary files
+*.log
 .tmp/
 .temp/
