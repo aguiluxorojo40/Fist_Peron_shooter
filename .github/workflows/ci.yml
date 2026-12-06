@@ -44,5 +44,9 @@ jobs:
       - name: Validate project startup
         shell: bash
         run: |
+          set -o pipefail
           godot --headless --path . --quit-after 3 2>&1 | tee "${RUNNER_TEMP}/startup.log"
-          ! grep -qE "SCRIPT ERROR|Parse Error|Compile Error" "${RUNNER_TEMP}/startup.log"
+          if grep -qE "SCRIPT ERROR|Parse Error|Compile Error" "${RUNNER_TEMP}/startup.log"; then
+            echo "::error::Script errors were reported during project startup"
+            exit 1
+          fi
