@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_player_fsm_graph_and_death()
 	_test_analog_move_direction()
 	_test_touch_controls()
+	_test_integrated_main_scene()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -524,6 +525,45 @@ func _test_touch_controls() -> void:
 	player.free()
 	for action in InputMap.get_actions():
 		Input.action_release(action)
+
+
+## Cross-subsystem check on the real main scene (lifecycle + HUD + FSM + weapon + touch overlay).
+func _test_integrated_main_scene() -> void:
+	var main := (load("res://scenes/boot/main.tscn") as PackedScene).instantiate()
+	get_tree().root.add_child(main)
+	var player := get_tree().get_first_node_in_group("player") as PlayerController
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var machine := player.get_node("StateMachine") as StateMachine
+	var hud := main.find_child("HUD", true, false)
+	var overlay := main.get_node("PauseOverlay") as PauseOverlay
+	var mobile := main.find_child("MobileControls", true, false) as MobileControls
+	_expect(GameState.current_phase == GameState.Phase.PLAYING, "main scene boots into PLAYING")
+	_expect(hud != null and mobile != null and overlay != null, "main scene contains HUD, touch overlay and pause overlay")
+	_expect(hud.health_label.text == HUDScript.format_health(100.0, 100.0) and hud.ammo_label.text == HUDScript.format_ammo(24, 120), "HUD shows initial health and ammo in the real scene")
+	_expect(machine.validate_graph().is_empty() and machine.get_current_state_name() == &"Idle", "player FSM is valid and Idle in the real scene")
+
+	# Backgrounding with fire held: paused, input released, overlay shown, gameplay stopped.
+	Input.action_press("fire")
+	Input.action_press("move_forward", 0.5)
+	AppLifecycle.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(get_tree().paused and AppLifecycle.is_paused(), "backgrounding pauses the real scene")
+	_expect(not Input.is_action_pressed("fire") and not Input.is_action_pressed("move_forward"), "backgrounding releases input in the real scene")
+	_expect(overlay.visible and not player.can_process() and not weapon.can_process() and not machine.can_process(), "overlay shows while player, weapon and FSM stop")
+	overlay.get_node("Center/Panel/Resume").pressed.emit()
+	_expect(not get_tree().paused and player.can_process(), "the RESUME button resumes the real scene")
+
+	# Death: FSM Dead, weapon locked, HUD updated.
+	var magazine := weapon.magazine_ammo
+	player.take_damage(1000.0)
+	_expect(machine.get_current_state_name() == &"Dead" and not weapon.is_active(), "death sets the Dead state and locks the weapon")
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(weapon.magazine_ammo == magazine, "a dead player cannot fire in the real scene")
+	_expect(hud.health_label.text == HUDScript.format_health(0.0, 100.0), "HUD shows zero health after death")
+
+	for action in InputMap.get_actions():
+		Input.action_release(action)
+	main.free()
 
 
 func _expect(condition: bool, description: String) -> void:
