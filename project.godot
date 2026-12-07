@@ -13,6 +13,8 @@ GameState="*res://scripts/core/game_state.gd"
 SceneManager="*res://scripts/core/scene_manager.gd"
 SaveManager="*res://scripts/core/save_manager.gd"
 AppLifecycle="*res://scripts/core/app_lifecycle.gd"
+[debug]
+file_logging/enable_file_logging.android=true
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720

@@ -6,6 +6,8 @@ const LOG_DIRECTORY := "user://logs"
 const LOG_FILE := LOG_DIRECTORY + "/runtime.log"
 const MAX_LOG_BYTES := 1_048_576
 const BACKUP_LOG_FILE := LOG_FILE + ".1"
+const EngineErrorLoggerScript := preload("res://scripts/core/engine_error_logger.gd")
+const MAX_BACKTRACE_CHARS := 2000
 
 enum Level {
 	DEBUG,
@@ -16,10 +18,14 @@ enum Level {
 
 var _session_id := ""
 var _write_lock := Mutex.new()
+var _engine_logger: Logger
+## Thread currently echoing a LogService record through push_error/push_warning (-1: none).
+var _echo_thread_id := -1
 
 
 func _ready() -> void:
 	_session_id = "%d-%d" % [Time.get_unix_time_from_system(), OS.get_process_id()]
+	_install_engine_logger()
 	_connect_runtime_signals()
 	info("Runtime logging initialized", {
 		"session_id": _session_id,
@@ -48,6 +54,42 @@ func error(message: String, context: Dictionary = {}) -> void:
 	_write(Level.ERROR, message, context)
 
 
+func get_session_id() -> String:
+	return _session_id
+
+
+## Last `count` log lines (continues into the rotated backup when the current file is short).
+func get_recent_lines(count: int = 200) -> PackedStringArray:
+	var lines := PackedStringArray()
+	_write_lock.lock()
+	for path in [BACKUP_LOG_FILE, LOG_FILE]:
+		if FileAccess.file_exists(path):
+			for line in FileAccess.get_file_as_string(path).split("\n", false):
+				lines.append(line)
+	_write_lock.unlock()
+	if count > 0 and lines.size() > count:
+		return lines.slice(lines.size() - count)
+	return lines
+
+
+## Called by EngineErrorLogger (any thread). Writes to the file only: the engine already printed it.
+func record_engine_event(error_type: int, function: String, file: String, line: int, code: String, rationale: String, backtrace: Array[String]) -> void:
+	if _echo_thread_id == OS.get_thread_caller_id():
+		return # our own push_error/push_warning echo; already in the file
+	var is_warning := error_type == Logger.ERROR_TYPE_WARNING
+	var text := rationale if not rationale.is_empty() else code
+	var trace := "\n".join(backtrace)
+	_append_record(Level.WARNING if is_warning else Level.ERROR, text, {
+		"source": "engine",
+		"error_type": error_type,
+		"function": function,
+		"file": file,
+		"line": line,
+		"code": code,
+		"backtrace": trace.substr(0, MAX_BACKTRACE_CHARS),
+	})
+
+
 func get_log_file_path() -> String:
 	return ProjectSettings.globalize_path(LOG_FILE)
 
@@ -73,6 +115,23 @@ func get_diagnostics() -> Dictionary:
 
 
 func _write(level: Level, message: String, context: Dictionary) -> void:
+	var serialized := _append_record(level, message, context)
+
+	_echo_thread_id = OS.get_thread_caller_id()
+	match level:
+		Level.DEBUG:
+			print("[DEBUG] ", serialized)
+		Level.INFO:
+			print("[INFO] ", serialized)
+		Level.WARNING:
+			push_warning(serialized)
+		Level.ERROR:
+			push_error(serialized)
+	_echo_thread_id = -1
+
+
+## Serializes and appends one record to the log file; returns the serialized line.
+func _append_record(level: Level, message: String, context: Dictionary) -> String:
 	var record := {
 		"timestamp": Time.get_datetime_string_from_system(true),
 		"unix_time": Time.get_unix_time_from_system(),
@@ -96,16 +155,20 @@ func _write(level: Level, message: String, context: Dictionary) -> void:
 		file.flush()
 		file.close()
 	_write_lock.unlock()
+	return serialized
 
-	match level:
-		Level.DEBUG:
-			print("[DEBUG] ", serialized)
-		Level.INFO:
-			print("[INFO] ", serialized)
-		Level.WARNING:
-			push_warning(serialized)
-		Level.ERROR:
-			push_error(serialized)
+
+func _install_engine_logger() -> void:
+	var engine_logger := EngineErrorLoggerScript.new() as Logger
+	engine_logger.set("sink", self)
+	_engine_logger = engine_logger
+	OS.add_logger(_engine_logger)
+
+
+func _exit_tree() -> void:
+	if _engine_logger != null:
+		OS.remove_logger(_engine_logger)
+		_engine_logger = null
 
 
 func _ensure_log_directory() -> void:
