@@ -4,7 +4,7 @@ Run the suite headless (from the project root):
 
 ```sh
 godot --headless --editor --path . --import   # first run / after asset changes
-tools/ci/run_tests.sh 35                      # runs res://tests/test_runner.tscn
+tools/ci/run_tests.sh 56                      # runs res://tests/test_runner.tscn
 ```
 
 - The suite runs as a **scene**, not with `--script`: autoloads such as `LogService` are not
