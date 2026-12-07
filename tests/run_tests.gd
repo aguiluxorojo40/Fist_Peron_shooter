@@ -1,5 +1,8 @@
-extends SceneTree
+extends Node
 ## Lightweight deterministic tests executed by the headless CI runner.
+## Run as a scene (res://tests/test_runner.tscn), never with `--script`: in script mode the
+## autoloads (LogService, ...) are not resolvable, so scripts that reference them fail to
+## compile and their tests are silently skipped.
 
 const GameStateScript = preload("res://scripts/core/game_state.gd")
 const SaveManagerScript = preload("res://scripts/core/save_manager.gd")
@@ -10,7 +13,7 @@ var _failures := 0
 var _assertions := 0
 
 
-func _initialize() -> void:
+func _ready() -> void:
 	call_deferred("_run")
 
 
@@ -19,8 +22,9 @@ func _run() -> void:
 	_test_state_machine_lifecycle()
 	_test_save_document_round_trip()
 	_test_save_slot_io()
+	_test_dead_player_cannot_shoot()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
-	quit(1 if _failures > 0 else 0)
+	get_tree().quit(1 if _failures > 0 else 0)
 
 
 func _test_game_phase_transitions() -> void:
@@ -44,7 +48,7 @@ func _test_state_machine_lifecycle() -> void:
 	moving_state.name = "Moving"
 	machine.add_child(idle_state)
 	machine.add_child(moving_state)
-	root.add_child(machine)
+	get_tree().root.add_child(machine)
 
 	_expect(machine.get_current_state_name() == &"Idle", "FSM enters its configured initial state")
 	_expect(idle_state.enter_count == 1, "initial state receives enter exactly once")
@@ -88,6 +92,39 @@ func _test_save_slot_io() -> void:
 	_expect(manager.delete_save(slot) == OK, "save slot can be deleted")
 	_expect(not manager.has_save(slot), "deleted save slot no longer exists")
 	manager.free()
+
+
+func _test_dead_player_cannot_shoot() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var deaths: Array[int] = [0]
+	player.died.connect(func() -> void: deaths[0] += 1)
+
+	_expect(player.is_alive() and weapon.is_active(), "living player has an active weapon")
+	var full_magazine := weapon.magazine_ammo
+	weapon.fire()
+	_expect(weapon.magazine_ammo == full_magazine - 1, "living player's weapon consumes ammunition when fired")
+
+	player.take_damage(player.maximum_health)
+	player.take_damage(10.0)
+	_expect(not player.is_alive(), "lethal damage kills the player")
+	_expect(deaths[0] == 1, "died is emitted exactly once")
+	_expect(not weapon.is_active(), "player death deactivates the weapon")
+
+	var magazine_after_death := weapon.magazine_ammo
+	var reserve_after_death := weapon.reserve_ammo
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	weapon.reload()
+	Input.action_press("fire")
+	Input.action_press("reload")
+	weapon._process(0.0)
+	Input.action_release("fire")
+	Input.action_release("reload")
+	_expect(weapon.magazine_ammo == magazine_after_death, "dead player cannot fire")
+	_expect(weapon.reserve_ammo == reserve_after_death and weapon.magazine_ammo < full_magazine, "dead player cannot reload")
+	player.free()
 
 
 func _expect(condition: bool, description: String) -> void:

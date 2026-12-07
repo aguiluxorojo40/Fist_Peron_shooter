@@ -2,7 +2,6 @@ name: Godot CI
 
 on:
   pull_request:
-    branches: [main, develop]
   push:
     branches: [main, develop]
   workflow_dispatch:
@@ -40,7 +39,14 @@ jobs:
         run: godot --headless --editor --path . --import
 
       - name: Run deterministic tests
-        run: godot --headless --path . --script res://tests/run_tests.gd
+        run: tools/ci/run_tests.sh 35
 
       - name: Validate project startup
-        run: godot --headless --path . --quit-after 3
+        shell: bash
+        run: |
+          set -o pipefail
+          godot --headless --path . --quit-after 3 2>&1 | tee "${RUNNER_TEMP}/startup.log"
+          if grep -qE "SCRIPT ERROR|Parse Error|Compile Error" "${RUNNER_TEMP}/startup.log"; then
+            echo "::error::Script errors were reported during project startup"
+            exit 1
+          fi

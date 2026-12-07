@@ -2,6 +2,8 @@ class_name PlayerController
 extends CharacterBody3D
 
 signal health_changed(current: float, maximum: float)
+## Emitted once, when health reaches zero. Weapons and UI react to it instead of polling.
+signal died
 
 const MOUSE_SENSITIVITY := 0.0018
 const GRAVITY := 22.0
@@ -39,6 +41,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func is_alive() -> bool:
+	return current_health > 0.0
 
 
 func get_movement_input() -> Vector2:
@@ -85,3 +91,4 @@ func take_damage(amount: float) -> void:
 			state_machine.set_process_unhandled_input(false)
 		set_physics_process(false)
 		set_process_unhandled_input(false)
+		died.emit()
