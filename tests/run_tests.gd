@@ -34,6 +34,8 @@ func _run() -> void:
 	_test_fsm_declared_transitions()
 	_test_fsm_reentrancy()
 	_test_player_fsm_graph_and_death()
+	_test_analog_move_direction()
+	_test_touch_controls()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -435,6 +437,93 @@ func _test_player_fsm_graph_and_death() -> void:
 	player.dead_step(0.1)
 	_expect(player.velocity.y < vertical_before, "a dead player in the air keeps falling")
 	player.free()
+
+func _touch(index: int, pressed: bool, position: Vector2) -> InputEventScreenTouch:
+	var event := InputEventScreenTouch.new()
+	event.index = index
+	event.pressed = pressed
+	event.position = position
+	return event
+
+
+func _drag(index: int, position: Vector2, relative: Vector2) -> InputEventScreenDrag:
+	var event := InputEventScreenDrag.new()
+	event.index = index
+	event.position = position
+	event.relative = relative
+	return event
+
+
+func _test_analog_move_direction() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	_expect(player.get_move_direction(Vector2.ZERO).is_zero_approx(), "no input gives no direction")
+	_expect(is_equal_approx(player.get_move_direction(Vector2(0.0, -0.5)).length(), 0.5), "half joystick deflection keeps half magnitude")
+	_expect(is_equal_approx(player.get_move_direction(Vector2(0.0, -1.0)).length(), 1.0), "full deflection has unit magnitude")
+	_expect(player.get_move_direction(Vector2(1.0, 1.0)).length() <= 1.0 + 0.0001, "oversized input is clamped to unit magnitude")
+	_expect(player.get_move_direction(Vector2(0.0, -0.5)).z < 0.0, "forward input points along -Z")
+	player.free()
+
+
+func _test_touch_controls() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+
+	var inert := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	get_tree().root.add_child(inert)
+	inert._unhandled_input(_touch(0, true, Vector2(100, 600)))
+	_expect(inert.get_active_touch_count() == 0, "overlay ignores touches when hidden on non-touch devices")
+	inert.free()
+
+	var controls := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	controls.always_visible = true
+	get_tree().root.add_child(controls)
+	var size := controls.get_viewport().get_visible_rect().size
+	var joystick_center := Vector2(size.x * 0.17, size.y * 0.79)
+	var fire_center := Vector2(size.x * 0.86, size.y * 0.76)
+	var look_start := Vector2(size.x * 0.60, size.y * 0.25)
+
+	# Presses are taken from unhandled input only, so a Control that consumes a touch wins.
+	controls._input(_touch(0, true, joystick_center))
+	_expect(controls.get_active_touch_count() == 0, "a press seen in _input is left to the GUI")
+	controls._unhandled_input(_touch(0, true, joystick_center))
+	controls._input(_drag(0, joystick_center + Vector2(0.0, -MobileControls.JOYSTICK_RADIUS * 0.5), Vector2.ZERO))
+	var half_forward := Input.get_action_strength("move_forward")
+	_expect(half_forward > 0.4 and half_forward < 0.6, "half joystick deflection yields analog strength (~0.5)")
+
+	# Simultaneous fingers: joystick + fire + look.
+	controls._unhandled_input(_touch(1, true, fire_center))
+	_expect(Input.is_action_pressed("fire") and Input.is_action_pressed("move_forward"), "fire and movement are held by two fingers at once")
+	controls._unhandled_input(_touch(2, true, look_start))
+	var yaw_before := player.rotation.y
+	controls._input(_drag(2, look_start + Vector2(40, 0), Vector2(40, 0)))
+	_expect(not is_equal_approx(player.rotation.y, yaw_before), "a third finger turns the camera")
+	_expect(controls.get_active_touch_count() == 3, "three fingers are tracked")
+
+	controls._input(_touch(1, false, fire_center))
+	_expect(not Input.is_action_pressed("fire") and Input.is_action_pressed("move_forward"), "releasing fire keeps the joystick held")
+	controls._input(_touch(0, false, joystick_center))
+	_expect(not Input.is_action_pressed("move_forward"), "releasing the joystick stops movement")
+
+	# Backgrounding / pausing with fingers down must not leave stuck input.
+	controls._unhandled_input(_touch(0, true, joystick_center))
+	controls._input(_drag(0, joystick_center + Vector2(MobileControls.JOYSTICK_RADIUS, 0.0), Vector2.ZERO))
+	controls._unhandled_input(_touch(1, true, fire_center))
+	controls.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(controls.get_active_touch_count() == 0, "backgrounding clears tracked fingers")
+	_expect(not Input.is_action_pressed("fire") and not Input.is_action_pressed("move_right"), "backgrounding releases touch actions")
+
+	controls._unhandled_input(_touch(1, true, fire_center))
+	EventBus.gameplay_pause_changed.emit(true)
+	_expect(controls.get_active_touch_count() == 0 and not Input.is_action_pressed("fire"), "pausing the game releases touch actions")
+	controls._unhandled_input(_touch(1, true, fire_center))
+	controls.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_expect(not Input.is_action_pressed("fire"), "focus loss releases touch actions")
+
+	controls.free()
+	player.free()
+	for action in InputMap.get_actions():
+		Input.action_release(action)
 
 
 func _expect(condition: bool, description: String) -> void:
