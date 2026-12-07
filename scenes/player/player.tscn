@@ -1,9 +1,10 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 [ext_resource type="Script" path="res://scripts/player/player_controller.gd" id="1_player"]
 [ext_resource type="Script" path="res://scripts/fsm/state_machine.gd" id="2_fsm"]
 [ext_resource type="Script" path="res://scripts/player/states/grounded_idle.gd" id="3_idle"]
 [ext_resource type="Script" path="res://scripts/player/states/grounded_move.gd" id="4_move"]
 [ext_resource type="Script" path="res://scripts/player/states/airborne.gd" id="5_air"]
+[ext_resource type="Script" path="res://scripts/player/states/dead.gd" id="7_dead"]
 [ext_resource type="PackedScene" path="res://scenes/weapons/pulse_rifle.tscn" id="6_weapon"]
 [sub_resource type="CapsuleShape3D" id="CapsuleShape_player"]
 radius = 0.38
@@ -22,9 +23,16 @@ near = 0.05
 [node name="StateMachine" type="Node" parent="."]
 script = ExtResource("2_fsm")
 initial_state = &"Idle"
+validate_transitions = true
 [node name="Idle" type="Node" parent="StateMachine"]
 script = ExtResource("3_idle")
+allowed_targets = Array[StringName]([&"Moving", &"Airborne", &"Dead"])
 [node name="Moving" type="Node" parent="StateMachine"]
 script = ExtResource("4_move")
+allowed_targets = Array[StringName]([&"Idle", &"Airborne", &"Dead"])
 [node name="Airborne" type="Node" parent="StateMachine"]
 script = ExtResource("5_air")
+allowed_targets = Array[StringName]([&"Idle", &"Moving", &"Dead"])
+
+[node name="Dead" type="Node" parent="StateMachine"]
+script = ExtResource("7_dead")

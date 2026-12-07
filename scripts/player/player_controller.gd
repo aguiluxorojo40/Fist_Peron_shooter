@@ -79,6 +79,17 @@ func physics_step(delta: float) -> void:
 	move_and_slide()
 
 
+## Physics for the Dead state: no input, but gravity and friction still apply.
+func dead_step(delta: float) -> void:
+	velocity.x = move_toward(velocity.x, 0.0, acceleration * delta)
+	velocity.z = move_toward(velocity.z, 0.0, acceleration * delta)
+	if is_on_floor():
+		velocity.y = 0.0
+	else:
+		velocity.y -= GRAVITY * delta
+	move_and_slide()
+
+
 func take_damage(amount: float) -> void:
 	if amount <= 0.0 or current_health <= 0.0:
 		return
@@ -88,11 +99,8 @@ func take_damage(amount: float) -> void:
 
 	if current_health <= 0.0:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		set_process_unhandled_input(false)
 		var state_machine := get_node_or_null("StateMachine") as StateMachine
 		if state_machine != null:
-			state_machine.set_physics_process(false)
-			state_machine.set_process(false)
-			state_machine.set_process_unhandled_input(false)
-		set_physics_process(false)
-		set_process_unhandled_input(false)
+			state_machine.transition_to(&"Dead")
 		died.emit()
