@@ -57,6 +57,7 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 		_step("V12", "Escena real del juego (materiales y aspecto)", true, _v12_game_scene),
 		_step("V14", "Comparacion de FOV (60/65/75) en 16:9 y 20:9", true, _v13_fov_compare),
 		_step("V15", "Viewport, aspecto y zona segura", false, _v15_viewport),
+		_step("V16", "Sensibilidad tactil de la mirada", false, _v16_touch_look),
 	]
 	for i in _steps.size():
 		var st := _steps[i]
@@ -1380,3 +1381,28 @@ func _v15_viewport() -> void:
 		verdict = AuditReport.WARN
 		note += " Controles fuera de pantalla: %s." % ", ".join(outside)
 	report.add_result("V15", "Viewport, aspecto y zona segura", "camera", verdict, details, note)
+
+
+## Touch look through the real conversion: how far a full-width and a full-height swipe turn the camera.
+func _v16_touch_look() -> void:
+	var details := {
+		"touch_degrees_per_screen_height_x": GameSettings.touch_degrees_x,
+		"touch_degrees_per_screen_height_y": GameSettings.touch_degrees_y,
+		"touch_smoothing": GameSettings.touch_smoothing,
+		"mouse_radians_per_pixel": GameSettings.mouse_sensitivity,
+	}
+	var worst := 0.0
+	for entry in [["16_9", 16.0 / 9.0], ["20_9", 20.0 / 9.0]]:
+		var h := 720.0
+		var w := h * float(entry[1])
+		var full_width := rad_to_deg(TouchLook.to_radians(Vector2(w, 0.0), h, GameSettings.touch_degrees_x, GameSettings.touch_degrees_y).x)
+		var full_height := rad_to_deg(TouchLook.to_radians(Vector2(0.0, h), h, GameSettings.touch_degrees_x, GameSettings.touch_degrees_y).y)
+		details["full_width_swipe_deg_%s" % entry[0]] = full_width
+		details["full_height_swipe_deg_%s" % entry[0]] = full_height
+		worst = maxf(worst, full_width)
+	var verdict := AuditReport.PASS
+	var note := "Un barrido de ancho completo gira como maximo %.0f grados (antes ~132 a 16:9 y dependiente de la resolucion). Sensibilidad en grados por altura de pantalla: independiente de resolucion y aspecto, X/Y separados, sin aceleracion, suavizado desactivado. Es una conversion medida sobre el codigo real; la sensacion en el telefono la decide el usuario." % worst
+	if worst > 180.0:
+		verdict = AuditReport.WARN
+		note += " Mas de 180 grados: probablemente demasiado."
+	report.add_result("V16", "Sensibilidad tactil de la mirada", "input", verdict, details, note)

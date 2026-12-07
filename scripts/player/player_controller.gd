@@ -37,7 +37,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		apply_look((event as InputEventMouseMotion).relative)
+		apply_look_radians((event as InputEventMouseMotion).relative * GameSettings.mouse_sensitivity)
 	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -59,8 +59,13 @@ func is_alive() -> bool:
 
 
 func apply_look(relative: Vector2) -> void:
-	rotate_y(-relative.x * MOUSE_SENSITIVITY)
-	head.rotate_x(-relative.y * MOUSE_SENSITIVITY)
+	apply_look_radians(relative * MOUSE_SENSITIVITY)
+
+
+## Rotation already converted to radians (touch look). Yaw on the body, pitch on the head, pitch clamped below.
+func apply_look_radians(delta: Vector2) -> void:
+	rotate_y(-delta.x)
+	head.rotate_x(-delta.y)
 	head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
 
 

@@ -51,7 +51,8 @@ func _input(event: InputEvent) -> void:
 
 	if event is InputEventScreenTouch:
 		var touch := event as InputEventScreenTouch
-		if not touch.pressed and _touches.has(touch.index):
+		# `canceled` (system gesture, palm rejection) arrives with pressed=false: release like a normal lift.
+		if (not touch.pressed or touch.canceled) and _touches.has(touch.index):
 			_end_touch(touch.index)
 			get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
@@ -122,7 +123,12 @@ func _update_touch(index: int, position: Vector2, relative: Vector2) -> void:
 		"look":
 			var player := _get_player()
 			if player != null:
-				player.apply_look(relative)
+				var radians := TouchLook.to_radians(relative, get_viewport().get_visible_rect().size.y, GameSettings.touch_degrees_x, GameSettings.touch_degrees_y)
+				if GameSettings.touch_smoothing > 0.0:
+					var previous: Vector2 = _touches[index].get("smoothed", Vector2.ZERO)
+					radians = TouchLook.smooth(previous, radians, GameSettings.touch_smoothing, maxf(get_process_delta_time(), 0.001))
+					_touches[index]["smoothed"] = radians
+				player.apply_look_radians(radians)
 
 
 func _end_touch(index: int) -> void:

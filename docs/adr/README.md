@@ -9,3 +9,4 @@ folder and remain in [`docs/architecture/`](../architecture/); they are not move
 | [0013](ADR-0013-viewmodel-camera.md) | Independent weapon camera (viewmodel) |
 | [0014](ADR-0014-fov-config.md) | Centralised, configurable vertical FOV (default 60) |
 | [0015](ADR-0015-viewport-aspect.md) | Expanded viewport and display safe area |
+| [0016](ADR-0016-touch-look.md) | Resolution-independent touch look |

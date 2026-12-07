@@ -44,6 +44,7 @@ func _run() -> void:
 	await _test_viewmodel_rig()
 	await _test_fov_settings()
 	_test_safe_area()
+	await _test_touch_look()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -723,7 +724,7 @@ func _test_visual_audit_pipeline() -> void:
 	var report := audit.report
 	_expect(int(result["write_error"]) == OK and FileAccess.file_exists(String(result["zip_path"])), "the audit writes its ZIP")
 	_expect(report.get_result("V00").size() > 0 and report.get_result("V13").size() > 0, "environment and frame-timing results are always produced")
-	_expect(report.results.size() == 16, "every registered test produced exactly one result (got %d)" % report.results.size())
+	_expect(report.results.size() == 17, "every registered test produced exactly one result (got %d)" % report.results.size())
 	for r in report.results:
 		_expect(String(r["id"]) != "" and r["verdict"] in [AuditReport.PASS, AuditReport.WARN, AuditReport.FAIL, AuditReport.INFO, AuditReport.SKIP], "result %s has a valid verdict" % r["id"])
 	if bool(result["real_renderer"]):
@@ -948,3 +949,42 @@ func _test_safe_area() -> void:
 				worst_outside += 1
 	_expect(worst_outside == 0, "every touch control fits inside the screen from 4:3 to 21:9")
 	_expect(ProjectSettings.get_setting("display/window/stretch/aspect") == "expand", "the project expands the viewport instead of letterboxing")
+
+
+func _test_touch_look() -> void:
+	var full_height := TouchLook.to_radians(Vector2(0, 720), 720.0, 67.0, 54.0)
+	_expect(absf(rad_to_deg(full_height.y) - 54.0) < 0.001, "a full-height swipe turns Y by the configured degrees")
+	var same_feel := TouchLook.to_radians(Vector2(0, 1080), 1080.0, 67.0, 54.0)
+	_expect(is_equal_approx(same_feel.y, full_height.y), "touch look does not depend on the resolution")
+	var split := TouchLook.to_radians(Vector2(100, 100), 720.0, 80.0, 40.0)
+	_expect(split.x > split.y * 1.9, "X and Y sensitivities are independent")
+	_expect(TouchLook.to_radians(Vector2(10, 10), 720.0, 67.0, 54.0) * 2.0 == TouchLook.to_radians(Vector2(20, 20), 720.0, 67.0, 54.0), "no acceleration: rotation is linear in the drag")
+	var target := Vector2(1, 0)
+	_expect(TouchLook.smooth(Vector2.ZERO, target, 0.0, 0.016) == target, "smoothing is off by default")
+	var smoothed := TouchLook.smooth(Vector2.ZERO, target, 0.8, 1.0 / 60.0)
+	_expect(smoothed.x > 0.0 and smoothed.x < 1.0, "smoothing lags behind the input")
+	_expect(GameSettings.touch_smoothing == 0.0, "the shipped default has no smoothing")
+
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	var controls := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	controls.always_visible = true
+	get_tree().root.add_child(controls)
+	controls._player = player
+	var size := controls.get_viewport().get_visible_rect().size
+	var start := Vector2(size.x * 0.60, size.y * 0.25)
+	controls._unhandled_input(_touch(3, true, start))
+	var before := player.rotation.y
+	controls._input(_drag(3, start + Vector2(0, 0), Vector2(size.y, 0)))
+	var turned := rad_to_deg(before - player.rotation.y)
+	_expect(absf(turned - GameSettings.touch_degrees_x) < 0.01, "a screen-height drag turns the camera by the configured X degrees")
+	var cancel := _touch(3, false, start)
+	cancel.canceled = true
+	controls._input(cancel)
+	_expect(controls.get_active_touch_count() == 0, "a cancelled touch is released")
+	# a finger entering from the edge or leaving the window must not leave a ghost
+	controls._unhandled_input(_touch(4, true, Vector2(size.x - 1.0, size.y * 0.3)))
+	controls._input(_touch(4, false, Vector2(size.x + 50.0, size.y * 0.3)))
+	_expect(controls.get_active_touch_count() == 0, "a finger leaving the screen is released")
+	controls.free()
+	player.free()
