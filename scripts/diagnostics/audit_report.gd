@@ -37,10 +37,31 @@ func add_result(id: String, title: String, suspect: String, verdict: String, mea
 	})
 
 
-func add_shot(shot_name: String, img: Image) -> void:
+## `info` documents the capture: test, kind ("instrumental" = reference scene made for the measurement,
+## "gameplay_scene" = the shipped game scene), width, height, fov_deg, camera, scene.
+func add_shot(shot_name: String, img: Image, info: Dictionary = {}) -> void:
 	if img == null or img.is_empty():
 		return
-	shots.append({"name": shot_name, "bytes": img.save_png_to_buffer()})
+	var entry := {"name": shot_name, "bytes": img.save_png_to_buffer(), "info": info.duplicate()}
+	entry["info"]["width"] = img.get_width()
+	entry["info"]["height"] = img.get_height()
+	shots.append(entry)
+
+
+## One row per screenshot, so no image has to be interpreted without knowing what it shows.
+func shots_index_csv() -> String:
+	var lines := PackedStringArray(["file,test,kind,width,height,fov_deg,camera,scene,verdict,device,date"])
+	for shot in shots:
+		var info: Dictionary = shot["info"]
+		var test_id := String(info.get("test", String(shot["name"]).get_slice("_", 0)))
+		var verdict := String(get_result(test_id).get("verdict", "-"))
+		lines.append(",".join([
+			_csv_value("%s.png" % shot["name"]), _csv_value(test_id), _csv_value(info.get("kind", "instrumental")),
+			str(info.get("width", "")), str(info.get("height", "")), str(info.get("fov_deg", "")),
+			_csv_value(info.get("camera", "")), _csv_value(info.get("scene", "")), _csv_value(verdict),
+			_csv_value(meta.get("model", "")), _csv_value(meta.get("timestamp", "")),
+		]))
+	return "\n".join(lines) + "\n"
 
 
 func get_result(id: String) -> Dictionary:
@@ -147,6 +168,7 @@ func write_zip(path: String, extra_files: Dictionary = {}) -> Error:
 		"report.md": to_markdown(),
 		"report.json": to_json(),
 		"measurements.csv": to_csv(),
+		"screenshots/index.csv": shots_index_csv(),
 	}
 	files.merge(extra_files, true)
 	for file_name in files:

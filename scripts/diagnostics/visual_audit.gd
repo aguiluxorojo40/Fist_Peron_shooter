@@ -27,6 +27,8 @@ var _saved_mouse_mode: Input.MouseMode = Input.MOUSE_MODE_VISIBLE
 var _frame_ms := PackedFloat32Array()
 var _running := false
 var _steps: Array[Dictionary] = []
+var _current_title := ""
+var _pre_audit_perf := {}
 
 
 func _process(delta: float) -> void:
@@ -38,6 +40,7 @@ func _process(delta: float) -> void:
 func run(out_dir: String = BASE_DIR) -> Dictionary:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_running = true
+	_pre_audit_perf = _snapshot_gameplay_perf()  # taken first: afterwards the audit's own load pollutes the numbers
 	_saved_mouse_mode = Input.mouse_mode
 	_build_viewport()
 	_collect_meta()
@@ -58,6 +61,8 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 		_step("V14", "Comparacion de FOV (60/65/75) en 16:9 y 20:9", true, _v13_fov_compare),
 		_step("V15", "Viewport, aspecto y zona segura", false, _v15_viewport),
 		_step("V16", "Sensibilidad tactil de la mirada", false, _v16_touch_look),
+		_step("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", false, _v17_gameplay_perf),
+		_step("V18", "Combate real: disparo, dano, reaccion y muerte", true, _v18_combat),
 	]
 	for i in _steps.size():
 		var st := _steps[i]
@@ -66,7 +71,9 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 			report.add_result(st["id"], st["title"], "renderer", AuditReport.SKIP, {},
 				"Sin renderer real (headless/dummy): no se puede medir imagen. No se inventa ningun valor.")
 			continue
+		_release_inputs()  # a step must never inherit a key another step left pressed
 		await _clear_set()
+		_current_title = st["title"]
 		var fn: Callable = st["call"]
 		await fn.call()
 		if report.get_result(st["id"]).is_empty():
@@ -148,7 +155,15 @@ func _after_draw() -> void:
 func _keep(shot_name: String, img: Image) -> void:
 	if img == null:
 		return
-	report.add_shot(shot_name, img)
+	var camera := _viewport.get_camera_3d() if _viewport != null else null
+	var test_id := shot_name.get_slice("_", 0)
+	report.add_shot(shot_name, img, {
+		"test": test_id,
+		"kind": "gameplay_scene" if test_id == "V12" else "instrumental",
+		"fov_deg": camera.fov if camera != null else "",
+		"camera": String(camera.get_path()).get_file() if camera != null else "composite",
+		"scene": String(_current_title),
+	})
 	var preview := img.duplicate() as Image
 	preview.resize(320, int(320.0 * float(preview.get_height()) / float(preview.get_width())), Image.INTERPOLATE_BILINEAR)
 	progress.emit("", preview)
@@ -239,6 +254,8 @@ func _collect_meta() -> void:
 		"project_version": str(ProjectSettings.get_setting("application/config/version", "")),
 		"msaa_3d": ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d", 0),
 		"scaling_3d_mode": ProjectSettings.get_setting("rendering/scaling_3d/mode", 0),
+		"quality_profile": str(GameSettings.quality),
+		"scaling_3d_scale": get_tree().root.scaling_3d_scale,
 		"stretch_mode": ProjectSettings.get_setting("display/window/stretch/mode", ""),
 		"stretch_aspect": ProjectSettings.get_setting("display/window/stretch/aspect", "keep"),
 		"anisotropic_level": ProjectSettings.get_setting("rendering/textures/default_filters/anisotropic_filtering_level", 2),
@@ -1208,10 +1225,14 @@ func _add_frame_timing() -> void:
 	}, note)
 
 
-func _finish(out_dir: String) -> Dictionary:
-	for action in ["move_forward", "move_backward", "move_left", "move_right", "sprint", "jump", "fire", "reload"]:
+func _release_inputs() -> void:
+	for action in ["move_forward", "move_back", "move_backward", "move_left", "move_right", "sprint", "jump", "fire", "reload"]:
 		if InputMap.has_action(action):
 			Input.action_release(action)
+
+
+func _finish(out_dir: String) -> Dictionary:
+	_release_inputs()
 	Input.mouse_mode = _saved_mouse_mode
 	if _viewport != null:
 		_viewport.queue_free()
@@ -1408,3 +1429,117 @@ func _v16_touch_look() -> void:
 		verdict = AuditReport.WARN
 		note += " Mas de 180 grados: probablemente demasiado."
 	report.add_result("V16", "Sensibilidad tactil de la mirada", "input", verdict, details, note)
+
+
+## Gameplay performance seen by PerfMonitor BEFORE the audit started (no captures, no sandbox). Empty if the game
+## was not played (CLI runs, or the audit was started right after boot).
+func _snapshot_gameplay_perf() -> Dictionary:
+	if not get_tree().root.has_node("PerfMonitor"):
+		return {}
+	var monitor := get_tree().root.get_node("PerfMonitor")
+	var data: Dictionary = monitor.call("snapshot")
+	data["p99_ms"] = monitor.stats.percentile_ms(99.0)
+	return data
+
+
+func _v17_gameplay_perf() -> void:
+	var snap := _pre_audit_perf
+	var window := int(snap.get("window", 0))
+	if window < 120:
+		report.add_result("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", "renderer", AuditReport.SKIP, {"gameplay_frames_seen": window},
+			"Hacen falta al menos 120 frames de juego reales antes de pulsar la auditoria (jugar unos segundos). Sin ellos no se inventa ninguna cifra.")
+		return
+	var avg_fps := float(snap.get("avg_fps", 0.0))
+	var p50 := float(snap.get("p50_ms", 0.0))
+	var details := {}
+	for key in snap:
+		details[key] = snap[key]
+	details["quality_profile"] = str(GameSettings.quality)
+	details["target_30fps_ms"] = 33.3
+	details["target_60fps_ms"] = 16.7
+	var verdict := AuditReport.PASS
+	var note := "Ventana de %d frames de juego reales (el menu de pausa no cuenta, la auditoria tampoco): %.1f FPS de media, mediana %.1f ms, P95 %.1f ms, P99 %.1f ms, %d draw calls." % [window, avg_fps, p50, float(snap.get("p95_ms", 0.0)), float(snap.get("p99_ms", 0.0)), int(snap.get("draw_calls", 0))]
+	if p50 > 33.4 or avg_fps < 30.0:
+		verdict = AuditReport.WARN
+		note += " Por debajo de la primera meta (30 FPS estables)."
+	elif float(snap.get("p95_ms", 0.0)) > 50.0:
+		verdict = AuditReport.WARN
+		note += " La media alcanza 30 FPS pero el P95 indica tirones."
+	report.add_result("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", "renderer", verdict, details, note)
+
+
+## Real chain on real scenes: input action -> HitscanWeapon -> raycast -> TrainingDummy.take_damage -> flash ->
+## death -> removed from the image. Everything measured from state AND pixels.
+func _v18_combat() -> void:
+	_new_set(Color(0.05, 0.06, 0.09), Color(0.48, 0.54, 0.68), 0.35)
+	var sun := DirectionalLight3D.new()
+	sun.basis = Basis.from_euler(Vector3(deg_to_rad(-55.0), deg_to_rad(-25.0), 0.0))
+	sun.light_energy = 1.2
+	_set.add_child(sun)
+	var p := _spawn_player()
+	p.set_physics_process(false)  # the shooter stands still; only the weapon and the enemy are under test
+	var dummy := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	dummy.maximum_health = 68.0
+	dummy.position = Vector3(0.0, 0.0, -5.0)  # set before it enters the tree
+	_set.add_child(dummy)
+	var origin := p.global_position
+	dummy.set_physics_process(false)
+	AuditProps.box(_set, Vector3(origin.x, 2.0, origin.z - 10.0), Vector3(8, 4, 0.5), AuditProps.lit(Color(0.4, 0.45, 0.55)), true)
+	await _physics_frames(8)
+	var cam := _player_camera(p)
+	var weapon := p.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var feedback := weapon.get_node("Feedback") as WeaponFeedbackController
+	var details := {}
+	var before := await _grab(3)
+	var at := cam.unproject_position(dummy.global_position + Vector3(0, 0.95, 0))
+	var region := Rect2i(int(at.x) - 90, int(at.y) - 160, 180, 320)
+	details["enemy_pixels_before"] = _count_reddish(before, region)
+	_keep("V18_before_shot", before)
+	var plays_before := feedback.sfx.plays
+	var health_before := dummy.current_health
+	weapon.fire()
+	details["health_before"] = health_before
+	details["health_after_first_shot"] = dummy.current_health
+	details["damage_dealt"] = health_before - dummy.current_health
+	details["sounds_played_first_shot"] = feedback.sfx.plays - plays_before
+	var flashed := await _grab(1)
+	details["flash_region_changed_fraction"] = ImageProbe.diff_fraction_in(before, flashed, region, 0.08)
+	_keep("V18_enemy_hit_flash", flashed)
+	await get_tree().create_timer(0.25).timeout
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	details["enemy_dead_after_second_shot"] = dummy.is_dead()
+	details["health_after_second_shot"] = dummy.current_health
+	await get_tree().create_timer(1.0).timeout
+	var after := await _grab(3)
+	details["enemy_pixels_after_death"] = _count_reddish(after, region)
+	details["enemy_node_freed"] = not is_instance_valid(dummy)
+	_keep("V18_enemy_after_death", after)
+	var failures := PackedStringArray()
+	if float(details["damage_dealt"]) != weapon.damage:
+		failures.append("el dano aplicado (%.0f) no es el del arma (%.0f)" % [float(details["damage_dealt"]), weapon.damage])
+	if int(details["enemy_pixels_before"]) < 200:
+		failures.append("el enemigo no se ve en la imagen antes del disparo")
+	if float(details["flash_region_changed_fraction"]) < 0.02:
+		failures.append("el enemigo no reacciona visualmente al impacto")
+	if not bool(details["enemy_dead_after_second_shot"]):
+		failures.append("el enemigo no muere tras dano letal")
+	if int(details["enemy_pixels_after_death"]) > int(details["enemy_pixels_before"]) * 0.1:
+		failures.append("el enemigo sigue visible tras morir")
+	if int(details["sounds_played_first_shot"]) < 2:
+		failures.append("el disparo con impacto no reprodujo disparo + impacto")
+	var verdict := AuditReport.PASS if failures.is_empty() else AuditReport.FAIL
+	var note := "Cadena real arma -> raycast -> dano -> reaccion visual -> muerte -> desaparicion verificada con estado e imagen." if failures.is_empty() else "Fallos: " + "; ".join(failures)
+	report.add_result("V18", "Combate real: disparo, dano, reaccion y muerte", "feedback", verdict, details, note)
+
+
+## Pixels clearly red (the enemy's colour) inside a region; scene background and walls are blue/grey.
+func _count_reddish(img: Image, region: Rect2i) -> int:
+	var r := region.intersection(Rect2i(Vector2i.ZERO, img.get_size()))
+	var n := 0
+	for y in range(r.position.y, r.end.y, 2):
+		for x in range(r.position.x, r.end.x, 2):
+			var c := img.get_pixel(x, y)
+			if c.r > c.g + 0.2 and c.r > c.b + 0.2:
+				n += 1
+	return n

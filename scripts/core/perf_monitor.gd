@@ -14,6 +14,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if get_tree().paused:
+		return  # pause-menu frames are not gameplay; they would hide real hitches
 	stats.add_frame(delta * 1000.0)
 	_since_report += delta
 	if _since_report >= REPORT_INTERVAL_SEC:

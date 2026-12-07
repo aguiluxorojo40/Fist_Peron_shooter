@@ -681,6 +681,14 @@ func _test_audit_report() -> void:
 	report.add_result("T2", "warned", "camera", AuditReport.WARN, {"b": "x,y"})
 	report.add_result("T3", "failed", "feedback", AuditReport.FAIL, {})
 	report.add_result("T4", "skipped", "renderer", AuditReport.SKIP, {})
+	var index_report := AuditReport.new()
+	index_report.meta = {"model": "unit-device", "timestamp": "2026-01-01T00:00:00"}
+	index_report.add_result("T1", "ok", "camera", AuditReport.PASS, {})
+	var shot_image := Image.create(8, 6, false, Image.FORMAT_RGBA8)
+	index_report.add_shot("T1_example", shot_image, {"test": "T1", "kind": "gameplay_scene", "fov_deg": 60.0, "camera": "Camera3D", "scene": "unit"})
+	var index_lines := index_report.shots_index_csv().strip_edges().split("\n")
+	_expect(index_lines.size() == 2 and index_lines[0].begins_with("file,test,kind,width,height,fov_deg,camera,scene,verdict,device,date"), "the screenshot index has a header and one row per capture")
+	_expect(index_lines[1].contains("T1_example.png") and index_lines[1].contains("gameplay_scene") and index_lines[1].contains(",8,6,60") and index_lines[1].contains("PASS"), "an index row records test, kind, size, FOV and the test verdict")
 	var summary := report.summary()
 	_expect(summary["overall"] == AuditReport.FAIL, "a FAIL result makes the overall verdict FAIL")
 	_expect(int(summary["counts"][AuditReport.PASS]) == 1 and int(summary["counts"][AuditReport.SKIP]) == 1, "summary counts each verdict")
@@ -727,7 +735,7 @@ func _test_visual_audit_pipeline() -> void:
 	var report := audit.report
 	_expect(int(result["write_error"]) == OK and FileAccess.file_exists(String(result["zip_path"])), "the audit writes its ZIP")
 	_expect(report.get_result("V00").size() > 0 and report.get_result("V13").size() > 0, "environment and frame-timing results are always produced")
-	_expect(report.results.size() == 17, "every registered test produced exactly one result (got %d)" % report.results.size())
+	_expect(report.results.size() == 19, "every registered test produced exactly one result (got %d)" % report.results.size())
 	for r in report.results:
 		_expect(String(r["id"]) != "" and r["verdict"] in [AuditReport.PASS, AuditReport.WARN, AuditReport.FAIL, AuditReport.INFO, AuditReport.SKIP], "result %s has a valid verdict" % r["id"])
 	if bool(result["real_renderer"]):
