@@ -9,3 +9,5 @@ signal player_health_changed(current: float, maximum: float)
 signal weapon_ammo_changed(current: int, reserve: int)
 signal interaction_prompt_changed(prompt: String, visible: bool)
 signal gameplay_pause_changed(is_paused: bool)
+## Emitted by late-joining subscribers (e.g. the HUD); publishers re-emit their current values.
+signal hud_refresh_requested

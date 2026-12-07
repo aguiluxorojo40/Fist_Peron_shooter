@@ -1,18 +1,29 @@
 extends CanvasLayer
+## Displays player health and ammunition. It only listens to EventBus: it holds no reference to
+## the player or the weapon and uses no node paths to them (ADR-0008).
+
 @onready var health_label: Label = $MarginContainer/VBoxContainer/Health
 @onready var ammo_label: Label = $MarginContainer/VBoxContainer/Ammo
-var _player: PlayerController
-var _weapon: HitscanWeapon
+
+
+static func format_health(current: float, maximum: float) -> String:
+	return "HEALTH  %03d / %03d" % [roundi(current), roundi(maximum)]
+
+
+static func format_ammo(magazine: int, reserve: int) -> String:
+	return "AMMO  %02d / %03d" % [magazine, reserve]
+
+
 func _ready() -> void:
- _player = get_tree().get_first_node_in_group("player") as PlayerController
- if is_instance_valid(_player):
-  _player.health_changed.connect(_on_health_changed)
-  _on_health_changed(_player.current_health, _player.maximum_health)
-  _weapon = _player.get_node_or_null("Head/Camera3D/PulseRifle") as HitscanWeapon
- if is_instance_valid(_weapon):
-  _weapon.ammunition_changed.connect(_on_ammunition_changed)
-  _on_ammunition_changed(_weapon.magazine_ammo, _weapon.reserve_ammo)
+	EventBus.player_health_changed.connect(_on_health_changed)
+	EventBus.weapon_ammo_changed.connect(_on_ammunition_changed)
+	# Publishers may have emitted before this node existed; ask them to repeat.
+	EventBus.hud_refresh_requested.emit()
+
+
 func _on_health_changed(current: float, maximum: float) -> void:
- health_label.text = "HEALTH  %03d / %03d" % [roundi(current), roundi(maximum)]
+	health_label.text = format_health(current, maximum)
+
+
 func _on_ammunition_changed(magazine: int, reserve: int) -> void:
- ammo_label.text = "AMMO  %02d / %03d" % [magazine, reserve]
+	ammo_label.text = format_ammo(magazine, reserve)
