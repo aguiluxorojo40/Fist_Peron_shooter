@@ -17,3 +17,14 @@ static func vertical_from_horizontal(horizontal_deg: float, aspect: float) -> fl
 
 static func clamp_vertical(vertical_deg: float) -> float:
 	return clampf(vertical_deg, MIN_VERTICAL, MAX_VERTICAL)
+
+
+const MAX_HORIZONTAL := 100.0
+
+
+## The configured vertical FOV, reduced when it would exceed `max_horizontal` at this aspect (very wide phones).
+static func effective_vertical(vertical_deg: float, aspect: float, max_horizontal: float = MAX_HORIZONTAL) -> float:
+	var v := clamp_vertical(vertical_deg)
+	if horizontal_from_vertical(v, aspect) > max_horizontal:
+		v = maxf(vertical_from_horizontal(max_horizontal, aspect), MIN_VERTICAL)
+	return v

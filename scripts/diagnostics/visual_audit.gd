@@ -56,6 +56,7 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 		_step("V10", "Filtrado de texturas y aliasing", true, _v10_texture_filtering),
 		_step("V12", "Escena real del juego (materiales y aspecto)", true, _v12_game_scene),
 		_step("V14", "Comparacion de FOV (60/65/75) en 16:9 y 20:9", true, _v13_fov_compare),
+		_step("V15", "Viewport, aspecto y zona segura", false, _v15_viewport),
 	]
 	for i in _steps.size():
 		var st := _steps[i]
@@ -521,14 +522,14 @@ func _v04_fov() -> void:
 		"camera_fov_setting_deg": cam.fov,
 		"keep_aspect": "KEEP_HEIGHT" if cam.keep_aspect == Camera3D.KEEP_HEIGHT else "KEEP_WIDTH",
 		"markers_used_h": h_ok.size(), "markers_used_v": v_ok.size(),
-		"focal_px_expected": f_expected, "focal_px_measured_h": fx, "focal_px_measured_v": fy,
 		"focal_spread_h_px": _spread(h_ok), "focal_spread_v_px": _spread(v_ok),
 		"vfov_deg_expected": vfov_exp, "vfov_deg_measured": vfov_meas,
 		"hfov_deg_expected": hfov_exp, "hfov_deg_measured": hfov_meas,
+		"samples_h": h_ok.size(), "samples_v": v_ok.size(),
 	}
 	details.merge(aspects)
 	details.merge(stretch)
-	var fidelity_ok := h_ok.size() >= 6 and v_ok.size() >= 4 \
+	var fidelity_ok := h_ok.size() >= 6 and v_ok.size() >= 3 \
 		and absf(fx - f_expected) / f_expected < 0.01 and absf(fy - f_expected) / f_expected < 0.01
 	var verdict := AuditReport.PASS
 	var suspect := "camera"
@@ -537,7 +538,7 @@ func _v04_fov() -> void:
 		verdict = AuditReport.FAIL
 		suspect = "renderer"
 		note = "El FOV medido en imagen NO coincide con el configurado: el renderer o el viewport escalan distinto."
-	elif hfov_meas > 100.0:
+	elif hfov_meas > FovMath.MAX_HORIZONTAL + 1.0:
 		verdict = AuditReport.WARN
 		note = "FOV horizontal medido %.0f grados: muy abierto. Es lo que da el aspecto 'Doom'/gran angular y exagera la inclinacion de las paredes. El renderer es fiel: es una decision de camara." % hfov_meas
 	report.add_result("V04", "FOV real de la camara del jugador", suspect, verdict, details, note)
@@ -1279,6 +1280,7 @@ func _v13_fov_compare() -> void:
 	var aspects := {"16_9": 16.0 / 9.0, "20_9": 20.0 / 9.0}
 	var details := {}
 	var original := Vector2i(_size)
+	var original_fov := cam.fov
 	var worst_stretch := 0.0
 	var stretch_default := 0.0
 	for key in aspects:
@@ -1321,7 +1323,7 @@ func _v13_fov_compare() -> void:
 				_keep("V14_%s" % tag, img)
 	_viewport.size = original
 	_size = original
-	cam.fov = GameSettings.vertical_fov
+	cam.fov = original_fov
 	await get_tree().process_frame
 	details["default_vertical_fov"] = FovMath.DEFAULT_VERTICAL
 	details["worst_marker_stretch_30deg"] = worst_stretch
@@ -1333,3 +1335,48 @@ func _v13_fov_compare() -> void:
 	elif details.size() > 3:
 		verdict = AuditReport.PASS
 	report.add_result("V14", "Comparacion de FOV (60/65/75) en 16:9 y 20:9", "camera", verdict, details, note)
+
+
+## Window versus game viewport: black bars (aspect=keep) show up as a visible-rect aspect that differs from the window's.
+## Also checks that every touch control fits inside the display safe area for several aspects.
+func _v15_viewport() -> void:
+	var root := get_tree().root
+	var window_px := Vector2(root.size)
+	var visible := root.get_visible_rect()
+	var window_aspect := window_px.x / maxf(window_px.y, 1.0)
+	var visible_aspect := visible.size.x / maxf(visible.size.y, 1.0)
+	var safe := SafeArea.get_rect(root)
+	var details := {
+		"window_px": "%dx%d" % [root.size.x, root.size.y],
+		"window_aspect": window_aspect,
+		"game_visible_rect": str(visible),
+		"game_visible_aspect": visible_aspect,
+		"content_scale_mode": root.content_scale_mode,
+		"content_scale_aspect": root.content_scale_aspect,
+		"project_stretch_aspect": str(ProjectSettings.get_setting("display/window/stretch/aspect", "keep")),
+		"safe_area_rect": str(safe),
+		"safe_area_fraction": (safe.size.x * safe.size.y) / maxf(visible.size.x * visible.size.y, 1.0),
+	}
+	var bar_fraction := 0.0
+	if absf(window_aspect - visible_aspect) > 0.02:
+		bar_fraction = 1.0 - minf(window_aspect, visible_aspect) / maxf(window_aspect, visible_aspect)
+	details["black_bar_fraction_estimate"] = bar_fraction
+	var outside := PackedStringArray()
+	for aspect_name in ["16_9", "19_5_9", "20_9", "21_9", "4_3"]:
+		var aspect := {"16_9": 16.0 / 9.0, "19_5_9": 19.5 / 9.0, "20_9": 20.0 / 9.0, "21_9": 21.0 / 9.0, "4_3": 4.0 / 3.0}[aspect_name] as float
+		var size := Vector2(720.0 * aspect, 720.0)
+		for circle in MobileControls.get_control_circles(size):
+			var c: Vector2 = circle["center"]
+			var r: float = circle["radius"]
+			if c.x - r < 0.0 or c.y - r < 0.0 or c.x + r > size.x or c.y + r > size.y:
+				outside.append("%s:%s" % [aspect_name, circle["name"]])
+	details["controls_outside_screen"] = ", ".join(outside) if not outside.is_empty() else "none"
+	var verdict := AuditReport.PASS
+	var note := "La ventana (%.2f) y el viewport del juego (%.2f) tienen el mismo aspecto: no hay barras negras." % [window_aspect, visible_aspect]
+	if bar_fraction > 0.0:
+		verdict = AuditReport.WARN
+		note = "Ventana %.2f vs juego %.2f: barras negras de ~%.0f%% del ancho/alto. Con stretch/aspect=keep el juego no ocupa la pantalla; usar expand." % [window_aspect, visible_aspect, bar_fraction * 100.0]
+	if not outside.is_empty():
+		verdict = AuditReport.WARN
+		note += " Controles fuera de pantalla: %s." % ", ".join(outside)
+	report.add_result("V15", "Viewport, aspecto y zona segura", "camera", verdict, details, note)

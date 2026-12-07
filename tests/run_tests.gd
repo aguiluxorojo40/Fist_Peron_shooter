@@ -43,6 +43,7 @@ func _run() -> void:
 	await _test_weapon_feedback()
 	await _test_viewmodel_rig()
 	await _test_fov_settings()
+	_test_safe_area()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -722,7 +723,7 @@ func _test_visual_audit_pipeline() -> void:
 	var report := audit.report
 	_expect(int(result["write_error"]) == OK and FileAccess.file_exists(String(result["zip_path"])), "the audit writes its ZIP")
 	_expect(report.get_result("V00").size() > 0 and report.get_result("V13").size() > 0, "environment and frame-timing results are always produced")
-	_expect(report.results.size() == 15, "every registered test produced exactly one result (got %d)" % report.results.size())
+	_expect(report.results.size() == 16, "every registered test produced exactly one result (got %d)" % report.results.size())
 	for r in report.results:
 		_expect(String(r["id"]) != "" and r["verdict"] in [AuditReport.PASS, AuditReport.WARN, AuditReport.FAIL, AuditReport.INFO, AuditReport.SKIP], "result %s has a valid verdict" % r["id"])
 	if bool(result["real_renderer"]):
@@ -908,6 +909,9 @@ func _test_fov_settings() -> void:
 	_expect(FovMath.horizontal_from_vertical(60.0, 20.0 / 9.0) > FovMath.horizontal_from_vertical(60.0, 16.0 / 9.0), "a wider aspect gives a wider horizontal FOV")
 	_expect(FovMath.clamp_vertical(5.0) == FovMath.MIN_VERTICAL and FovMath.clamp_vertical(500.0) == FovMath.MAX_VERTICAL, "vertical FOV is clamped")
 	_expect(FovMath.horizontal_from_vertical(FovMath.DEFAULT_VERTICAL, 20.0 / 9.0) <= 105.0, "the default FOV stays at or under 105 horizontal on 20:9")
+	_expect(FovMath.effective_vertical(60.0, 16.0 / 9.0) == 60.0, "the default FOV is untouched at 16:9")
+	var capped := FovMath.effective_vertical(60.0, 20.0 / 9.0)
+	_expect(capped < 60.0 and absf(FovMath.horizontal_from_vertical(capped, 20.0 / 9.0) - FovMath.MAX_HORIZONTAL) < 0.01, "on 20:9 the vertical FOV is reduced so the horizontal FOV stays at the cap")
 	var saved := GameSettings.vertical_fov
 	GameSettings.vertical_fov = 70.0
 	var path := "user://test_settings.cfg"
@@ -920,8 +924,27 @@ func _test_fov_settings() -> void:
 	get_tree().root.add_child(player)
 	player.set_physics_process(false)
 	var cam := player.get_node("Head/Camera3D") as Camera3D
-	_expect(is_equal_approx(cam.fov, 70.0), "the player camera takes the configured FOV")
+	_expect(is_equal_approx(cam.fov, FovMath.effective_vertical(70.0, cam.get_viewport().get_visible_rect().size.aspect())), "the player camera takes the configured FOV (capped by aspect)")
 	GameSettings.vertical_fov = 55.0
-	_expect(is_equal_approx(cam.fov, 55.0), "changing the setting updates the live camera")
+	_expect(is_equal_approx(cam.fov, FovMath.effective_vertical(55.0, cam.get_viewport().get_visible_rect().size.aspect())), "changing the setting updates the live camera")
 	GameSettings.vertical_fov = saved
 	player.queue_free()
+
+
+func _test_safe_area() -> void:
+	var visible := Rect2(0, 0, 1600, 720)
+	var full := SafeArea.to_viewport_rect(Rect2(0, 0, 2400, 1080), Vector2(2400, 1080), visible)
+	_expect(full == visible, "a full-window safe area maps to the whole viewport")
+	var notch := SafeArea.to_viewport_rect(Rect2(120, 0, 2160, 1080), Vector2(2400, 1080), visible)
+	_expect(is_equal_approx(notch.position.x, 80.0) and is_equal_approx(notch.size.x, 1440.0), "a side cut-out is converted into viewport units")
+	_expect(SafeArea.to_viewport_rect(Rect2(), Vector2(2400, 1080), visible) == visible, "an empty safe area falls back to the viewport")
+	var worst_outside := 0
+	for aspect in [16.0 / 9.0, 19.5 / 9.0, 20.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0]:
+		var size := Vector2(720.0 * aspect, 720.0)
+		for circle in MobileControls.get_control_circles(size):
+			var c: Vector2 = circle["center"]
+			var r: float = circle["radius"]
+			if c.x - r < 0.0 or c.y - r < 0.0 or c.x + r > size.x or c.y + r > size.y:
+				worst_outside += 1
+	_expect(worst_outside == 0, "every touch control fits inside the screen from 4:3 to 21:9")
+	_expect(ProjectSettings.get_setting("display/window/stretch/aspect") == "expand", "the project expands the viewport instead of letterboxing")

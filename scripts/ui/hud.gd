@@ -15,6 +15,8 @@ static func format_ammo(magazine: int, reserve: int) -> String:
 
 
 func _ready() -> void:
+	_apply_safe_area()
+	get_viewport().size_changed.connect(_apply_safe_area)
 	EventBus.player_health_changed.connect(_on_health_changed)
 	EventBus.weapon_ammo_changed.connect(_on_ammunition_changed)
 	# Publishers may have emitted before this node existed; ask them to repeat.
@@ -27,3 +29,11 @@ func _on_health_changed(current: float, maximum: float) -> void:
 
 func _on_ammunition_changed(magazine: int, reserve: int) -> void:
 	ammo_label.text = format_ammo(magazine, reserve)
+
+
+## Keeps the readouts inside the display safe area (notch / rounded corners) on any aspect ratio.
+func _apply_safe_area() -> void:
+	var safe := SafeArea.get_rect(get_viewport()) # offsets from the visible rect origin (0, 0)
+	var margin := $MarginContainer as MarginContainer
+	margin.add_theme_constant_override("margin_left", int(maxf(safe.position.x, 0.0)))
+	margin.add_theme_constant_override("margin_top", int(maxf(safe.position.y, 0.0)))

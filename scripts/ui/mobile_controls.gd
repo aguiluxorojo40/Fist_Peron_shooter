@@ -92,19 +92,20 @@ func _begin_touch(index: int, position: Vector2) -> void:
 	if _touches.has(index):
 		return
 
-	var viewport_size := get_viewport().get_visible_rect().size
+	var layout := SafeArea.get_rect(get_viewport())
+	var viewport_size := layout.size
 	for action in ACTION_BUTTONS:
-		var center: Vector2 = _button_center(action, viewport_size)
+		var center: Vector2 = _button_center(action, layout)
 		if position.distance_to(center) <= BUTTON_RADIUS * 1.35:
 			_touches[index] = {"kind": "button", "action": action}
 			Input.action_press(action)
 			_surface.queue_redraw()
 			return
 
-	if position.x <= viewport_size.x * 0.40 and position.y >= viewport_size.y * 0.48 and _joystick_finger == -1:
+	if position.x <= layout.position.x + viewport_size.x * 0.40 and position.y >= layout.position.y + viewport_size.y * 0.48 and _joystick_finger == -1:
 		_joystick_finger = index
 		_touches[index] = {"kind": "joystick"}
-		_update_joystick(position, viewport_size)
+		_update_joystick(position, layout)
 	else:
 		_touches[index] = {"kind": "look"}
 	_surface.queue_redraw()
@@ -117,7 +118,7 @@ func _update_touch(index: int, position: Vector2, relative: Vector2) -> void:
 	var touch: Dictionary = _touches[index]
 	match touch["kind"]:
 		"joystick":
-			_update_joystick(position, get_viewport().get_visible_rect().size)
+			_update_joystick(position, SafeArea.get_rect(get_viewport()))
 		"look":
 			var player := _get_player()
 			if player != null:
@@ -139,8 +140,8 @@ func _end_touch(index: int) -> void:
 	_surface.queue_redraw()
 
 
-func _update_joystick(position: Vector2, viewport_size: Vector2) -> void:
-	var center := Vector2(viewport_size.x * 0.17, viewport_size.y * 0.79)
+func _update_joystick(position: Vector2, layout: Rect2) -> void:
+	var center := layout.position + Vector2(layout.size.x * 0.17, layout.size.y * 0.79)
 	var offset := (position - center) / JOYSTICK_RADIUS
 	_joystick_vector = offset.limit_length(1.0)
 	_apply_movement_actions()
@@ -162,30 +163,30 @@ func _apply_movement_actions() -> void:
 
 ## Circles (centre, radius) occupied by the joystick and the buttons for a viewport of `size`. Pure geometry, used by
 ## the draw code and by layout/overlap tests (the ViewModel must not sit under a control).
-static func get_control_circles(size: Vector2) -> Array[Dictionary]:
-	var circles: Array[Dictionary] = [{"name": "joystick", "center": Vector2(size.x * 0.17, size.y * 0.79), "radius": JOYSTICK_RADIUS}]
+static func get_control_circles(size: Vector2, origin: Vector2 = Vector2.ZERO) -> Array[Dictionary]:
+	var circles: Array[Dictionary] = [{"name": "joystick", "center": origin + Vector2(size.x * 0.17, size.y * 0.79), "radius": JOYSTICK_RADIUS}]
 	for action in ACTION_BUTTONS:
 		var normalized: Vector2 = ACTION_BUTTONS[action]["position"]
-		circles.append({"name": action, "center": Vector2(size.x * normalized.x, size.y * normalized.y), "radius": BUTTON_RADIUS})
+		circles.append({"name": action, "center": origin + Vector2(size.x * normalized.x, size.y * normalized.y), "radius": BUTTON_RADIUS})
 	return circles
 
 
-func _button_center(action: String, viewport_size: Vector2) -> Vector2:
+func _button_center(action: String, layout: Rect2) -> Vector2:
 	var normalized: Vector2 = ACTION_BUTTONS[action]["position"]
-	return Vector2(viewport_size.x * normalized.x, viewport_size.y * normalized.y)
+	return layout.position + Vector2(layout.size.x * normalized.x, layout.size.y * normalized.y)
 
 
 func _draw_controls() -> void:
 	if not visible:
 		return
-	var viewport_size := get_viewport().get_visible_rect().size
-	var joystick_center := Vector2(viewport_size.x * 0.17, viewport_size.y * 0.79)
+	var layout := SafeArea.get_rect(get_viewport())
+	var joystick_center := layout.position + Vector2(layout.size.x * 0.17, layout.size.y * 0.79)
 	_surface.draw_circle(joystick_center, JOYSTICK_RADIUS, Color(0.08, 0.12, 0.18, 0.34))
 	_surface.draw_arc(joystick_center, JOYSTICK_RADIUS, 0.0, TAU, 48, Color(0.72, 0.82, 0.94, 0.62), 2.0)
 	var knob_center := joystick_center + _joystick_vector * JOYSTICK_RADIUS * 0.62
 	_surface.draw_circle(knob_center, 31.0, Color(0.45, 0.62, 0.82, 0.58))
 	for action in ACTION_BUTTONS:
-		var center := _button_center(action, viewport_size)
+		var center := _button_center(action, layout)
 		var pressed := _is_action_touched(action)
 		var fill := Color(0.12, 0.22, 0.34, 0.72) if not pressed else Color(0.28, 0.58, 0.82, 0.88)
 		_surface.draw_circle(center, BUTTON_RADIUS, fill)

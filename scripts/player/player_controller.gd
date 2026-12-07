@@ -28,6 +28,7 @@ func _ready() -> void:
 	EventBus.hud_refresh_requested.connect(_publish_health)
 	_apply_fov()
 	GameSettings.changed.connect(_apply_fov)
+	get_viewport().size_changed.connect(_apply_fov)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -44,7 +45,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _apply_fov() -> void:
 	var camera := head.get_node_or_null("Camera3D") as Camera3D
 	if camera != null:
-		camera.fov = GameSettings.vertical_fov
+		var size := get_viewport().get_visible_rect().size
+		camera.fov = FovMath.effective_vertical(GameSettings.vertical_fov, size.x / maxf(size.y, 1.0))
 
 
 func _publish_health() -> void:
