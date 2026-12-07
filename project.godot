@@ -3,6 +3,8 @@
 config_version=5
 [application]
 config/name="Fist Peron Shooter"
+config/version="0.1.0-dev"
+config/build_commit="unknown"
 run/main_scene="res://scenes/boot/main.tscn"
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7", "GL Compatibility")

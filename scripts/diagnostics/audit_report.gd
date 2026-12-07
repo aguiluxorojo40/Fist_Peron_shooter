@@ -123,6 +123,7 @@ func to_markdown() -> String:
 	out.append("Render: **%s** | driver: %s | tamaño de captura: %s" % [
 		meta.get("adapter", "?"), meta.get("rendering_driver", "?"), meta.get("capture_size", "?")])
 	out.append("Real renderer capturado: **%s**. %s" % [meta.get("real_renderer", false), meta.get("honesty", "")])
+	out.append("Build: **%s** | commit: `%s`" % [meta.get("version_name", meta.get("project_version", "unknown")), meta.get("commit_sha", "unknown")])
 	out.append("")
 	out.append("## Donde esta el problema (atribucion por capa)")
 	out.append("")
