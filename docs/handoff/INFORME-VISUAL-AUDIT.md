@@ -102,3 +102,35 @@ justo para eso existe el boton. **El siguiente paso real es ejecutarlo en el tel
 1. Instalar el APK de la rama, pulsar FULL VISUAL AUDIT en el telefono y recuperar el ZIP.
 2. Comparar `V00`, `V01`, `V04`, `V13` con esta linea base (adaptador, aspecto, FOV horizontal real, FPS).
 3. Con el usuario, decidir y autorizar las correcciones (cada una con su ADR) y re-ejecutar la auditoria como prueba de aceptacion.
+
+
+---
+
+# Addendum: corrección visual, cámara y feedback (rama `claude/fps-visual-fixes`)
+
+## Diagnóstico inicial (auditoría en teléfono Xiaomi 23021RAA2Y)
+El renderer es fiel (predicho = medido). Defectos de diseño: V08 arma recortada por el near plane (~15 % de pantalla); V09 disparo sin feedback (0 píxeles); FOV 75° vertical = 107.5° h (119° a 20:9); mirada táctil ~132° por barrido; controles solapando el arma; escenario sin texturas; viewport 16:9 con `keep` (barras negras en 20:9, confirmado midiendo 2400×1080).
+
+## Cambios por fase (un commit cada una, revertibles)
+| Fase | Commit | Resumen | ADR |
+|---|---|---|---|
+| A | 5e290db | Feedback de disparo: fogonazo, retroceso, trazador, impacto, seco/recarga distinguidos; pooling; señales `fired/dry_fired/reloaded` | 0012 |
+| B | 70e38cb | Cámara de arma independiente (SubViewport transparente, FOV 50, near 0.02) | 0013 |
+| C | 90313a5 | `FovMath`, `GameSettings`; FOV 60° vertical, acotado a 100° h por aspecto | 0014 |
+| D | 5f5073e | `stretch/aspect=expand`, `SafeArea` en HUD y controles, V15 | 0015 |
+| E | 0ff70d5 | `TouchLook` (grados por altura de pantalla, X/Y separados, sin aceleración, suavizado off), toques cancelados, V16 | 0016 |
+| F | 4c06ea4 | Texturas procedurales triplanares, 4 cajas | 0017 |
+| P | último | `PerfStats`/`PerfMonitor`/sonda de juego | 0018 |
+
+## Pruebas
+- Suite: 281 aserciones, 0 fallos (suelo `min_assertions.txt` = 281; antes 235).
+- Auditoría de escritorio (GL por software): 16 resultados, V08 PASS, V09 PASS, V04/V05/V06/V07 PASS, V14 (FOV 60/65/75 a 16:9 y 20:9) PASS, V15 PASS a 2400×1080 con `expand` (WARN con `keep`: barras ~20 %), V16 PASS.
+- CI de GitHub (Godot CI) y APK (`Android APK`) en verde para esta rama.
+- Rendimiento en juego (llvmpipe, NO Android): 19.4 FPS a 720p y 8.5 FPS a 1080×2400; el rig del arma cuesta ~15 %; render del arma limitado a 1280 px.
+
+## Límites pendientes (no se declaran resueltos)
+1. **Nada de esto está validado en Android.** Falta ejecutar FULL VISUAL AUDIT en el teléfono con el APK nuevo y leer `perf.summary` del log.
+2. Coste de relleno del SubViewport del arma en Adreno 610 sin medir.
+3. Valores por defecto de FOV (60) y sensibilidad táctil (67°/54° por altura) son estimaciones; no hay UI de ajustes.
+4. El arma sigue siendo geometría provisional. El modelo P50 aportado por el usuario no se incluyó: licencia prohíbe redistribuir archivos originales y el repositorio es público; el GLB subido está truncado y usa Draco; 57k triángulos y texturas 4K requieren reducción.
+5. Cielo/techo negro en la arena; sin audio de armas (no existe infraestructura de audio).
