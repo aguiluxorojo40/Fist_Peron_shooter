@@ -1031,6 +1031,10 @@ func _test_perf_stats() -> void:
 
 
 func _test_quality_profiles() -> void:
+	var pause_scene := load("res://scenes/ui/pause_overlay.tscn") as PackedScene
+	var pause_ui := pause_scene.instantiate() as PauseOverlay
+	_expect(pause_ui.get_node_or_null("Center/Panel/QualitySelector") is OptionButton, "the pause menu exposes a selectable mobile quality profile")
+	pause_ui.free()
 	for name in QualityProfile.ALL:
 		var p := QualityProfile.get_profile(name)
 		_expect(p.has("shadows") and p.has("scale_3d") and p.has("weapon_width") and p.has("shadow_atlas"), "profile %s defines every setting" % name)

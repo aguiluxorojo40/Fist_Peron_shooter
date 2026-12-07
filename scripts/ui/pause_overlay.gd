@@ -8,6 +8,7 @@ const LOG_LINES_TO_COPY := 200
 @onready var _copy_button: Button = $Center/Panel/CopyLog
 @onready var _log_info: Label = $Center/Panel/LogInfo
 @onready var _audit_button: Button = $Center/Panel/FullAudit
+@onready var _quality_selector: OptionButton = $Center/Panel/QualitySelector
 @onready var _audit_preview: TextureRect = $Center/Panel/AuditPreview
 @onready var _audit_status: Label = $Center/Panel/AuditStatus
 
@@ -20,6 +21,8 @@ func _ready() -> void:
 	_resume_button.pressed.connect(_on_resume_pressed)
 	_copy_button.pressed.connect(copy_log_to_clipboard)
 	_audit_button.pressed.connect(_on_audit_pressed)
+	_quality_selector.item_selected.connect(_on_quality_selected)
+	_sync_quality_selector()
 	EventBus.gameplay_pause_changed.connect(_on_pause_changed)
 
 
@@ -28,11 +31,36 @@ func _on_pause_changed(is_paused: bool) -> void:
 	if is_paused:
 		_log_info.text = "session %s\n%s" % [LogService.get_session_id(), LogService.get_log_file_path()]
 	if is_paused:
+		_sync_quality_selector()
 		_resume_button.grab_focus()
 
 
 func _on_resume_pressed() -> void:
 	AppLifecycle.request_resume()
+
+
+func _sync_quality_selector() -> void:
+	if _quality_selector == null:
+		return
+	var index := QualityProfile.ALL.find(GameSettings.quality)
+	_quality_selector.select(maxi(index, 0))
+
+
+func _on_quality_selected(index: int) -> void:
+	if index < 0 or index >= QualityProfile.ALL.size():
+		return
+	var selected := QualityProfile.ALL[index]
+	if selected == GameSettings.quality:
+		return
+	GameSettings.quality = selected
+	var save_error := GameSettings.save_settings()
+	PerfMonitor.reset_measurement("quality_profile_changed")
+	LogService.info("quality.profile.changed", {
+		"profile": str(selected),
+		"settings_save_error": error_string(save_error),
+		"measurement_reset": true,
+	})
+	_audit_status.text = "Perfil %s aplicado. Reanuda y mide 2 minutos; los primeros 5 s son calentamiento." % str(selected).to_upper()
 
 
 ## Copies the tail of runtime.log to the clipboard so a tester can paste it from a phone (ADR-0010).
@@ -83,6 +111,7 @@ func _set_buttons_disabled(disabled: bool) -> void:
 	_resume_button.disabled = disabled
 	_copy_button.disabled = disabled
 	_audit_button.disabled = disabled
+	_quality_selector.disabled = disabled
 
 
 func _describe_result(result: Dictionary) -> String:

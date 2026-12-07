@@ -43,6 +43,16 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "COPY LOG"
 
+[node name="QualityLabel" type="Label" parent="Center/Panel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 20
+text = "QUALITY PROFILE"
+
+[node name="QualitySelector" type="OptionButton" parent="Center/Panel"]
+custom_minimum_size = Vector2(320, 72)
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+
 [node name="FullAudit" type="Button" parent="Center/Panel"]
 custom_minimum_size = Vector2(320, 72)
 layout_mode = 2
