@@ -1003,10 +1003,17 @@ func _test_touch_look() -> void:
 
 func _test_perf_stats() -> void:
 	var stats := PerfStats.new()
+	_expect(stats.capacity >= 18000, "the gameplay telemetry window covers at least five minutes at 60 FPS")
+	_expect(not stats.meets_30fps_target(), "an empty sample cannot pass the 30 FPS target")
 	_expect(stats.average_ms() == 0.0 and stats.percentile_ms(95.0) == 0.0, "empty stats are zero, not NaN")
 	for i in 100:
 		stats.add_frame(16.0)
 	_expect(is_equal_approx(stats.average_ms(), 16.0) and absf(stats.average_fps() - 62.5) < 0.01, "steady 16 ms is 62.5 fps")
+	_expect(stats.meets_30fps_target(), "30 FPS acceptance passes only when average FPS and P95 both meet the budget")
+	var borderline := PerfStats.new()
+	for i in 100:
+		borderline.add_frame(33.4)
+	_expect(not borderline.meets_30fps_target(), "P95 above 33.3 ms cannot pass even when the average is close to 30 FPS")
 	_expect(stats.percentile_ms(99.0) == 16.0 and stats.spike_count() == 0, "no spikes in a steady run")
 	stats.add_frame(120.0)
 	_expect(stats.max_ms() == 120.0 and stats.spike_count() == 1, "one hitch is the max and counts as a spike")
@@ -1020,6 +1027,7 @@ func _test_perf_stats() -> void:
 	_expect(stats.sample_count() == 0 and stats.spike_count() == 0, "clear resets everything")
 	var snap: Dictionary = PerfMonitor.snapshot()
 	_expect(snap.has("avg_fps") and snap.has("static_memory_mb") and snap.has("object_count") and snap.has("physics_process_ms"), "the monitor snapshot exposes fps, memory, objects and physics time")
+	_expect(snap.has("phase_summaries") and snap.has("video_memory_bytes") and snap.has("gpu_time_available") and snap.has("battery_temperature_available"), "the monitor exposes phase and platform capability telemetry")
 
 
 func _test_quality_profiles() -> void:

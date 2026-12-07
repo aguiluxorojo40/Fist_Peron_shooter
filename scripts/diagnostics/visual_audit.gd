@@ -236,7 +236,10 @@ func _collect_meta() -> void:
 	var rs := RenderingServer
 	var vr := get_tree().root.get_visible_rect().size
 	report.meta = {
-		"timestamp": Time.get_datetime_string_from_system(),
+		"timestamp": Time.get_datetime_string_from_system(false),
+		"timestamp_local": Time.get_datetime_string_from_system(false),
+		"timestamp_utc": Time.get_datetime_string_from_system(true),
+		"timezone": Time.get_time_zone_from_system(),
 		"engine": Engine.get_version_info().get("string", "?"),
 		"os": OS.get_name(),
 		"model": OS.get_model_name(),
@@ -1248,7 +1251,7 @@ func _finish(out_dir: String) -> Dictionary:
 	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
 	var file_name := "visual_audit_%s.zip" % stamp
 	zip_path = abs_dir.path_join(file_name)
-	var log_tail := "\n".join(LogService.get_recent_lines(300)) if get_tree().root.has_node("LogService") else "(LogService no disponible)"
+	var log_tail := "\n".join(LogService.get_recent_lines(300, true)) if get_tree().root.has_node("LogService") else "(LogService no disponible)"
 	var err := report.write_zip(zip_path, {"device.json": JSON.stringify(report.meta, "\t"), "log_tail.txt": log_tail})
 	var download := {"attempted": false}
 	if err == OK and OS.has_feature("android"):
@@ -1447,26 +1450,30 @@ func _snapshot_gameplay_perf() -> Dictionary:
 func _v17_gameplay_perf() -> void:
 	var snap := _pre_audit_perf
 	var window := int(snap.get("window", 0))
-	if window < 120:
-		report.add_result("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", "renderer", AuditReport.SKIP, {"gameplay_frames_seen": window},
-			"Hacen falta al menos 120 frames de juego reales antes de pulsar la auditoria (jugar unos segundos). Sin ellos no se inventa ninguna cifra.")
+	var duration_sec := float(snap.get("window_duration_sec", 0.0))
+	if duration_sec < 115.0:
+		report.add_result("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", "renderer", AuditReport.SKIP, {
+			"gameplay_frames_seen": window,
+			"gameplay_duration_sec": duration_sec,
+			"required_duration_sec": 115.0,
+		}, "Muestra insuficiente: se requieren al menos 115 s de juego medido para validar el protocolo fisico de 2 minutos. No se emite PASS con sesiones cortas.")
 		return
 	var avg_fps := float(snap.get("avg_fps", 0.0))
 	var p50 := float(snap.get("p50_ms", 0.0))
+	var p95 := float(snap.get("p95_ms", 0.0))
 	var details := {}
 	for key in snap:
 		details[key] = snap[key]
 	details["quality_profile"] = str(GameSettings.quality)
 	details["target_30fps_ms"] = 33.3
-	details["target_60fps_ms"] = 16.7
-	var verdict := AuditReport.PASS
-	var note := "Ventana de %d frames de juego reales (el menu de pausa no cuenta, la auditoria tampoco): %.1f FPS de media, mediana %.1f ms, P95 %.1f ms, P99 %.1f ms, %d draw calls." % [window, avg_fps, p50, float(snap.get("p95_ms", 0.0)), float(snap.get("p99_ms", 0.0)), int(snap.get("draw_calls", 0))]
-	if p50 > 33.4 or avg_fps < 30.0:
-		verdict = AuditReport.WARN
-		note += " Por debajo de la primera meta (30 FPS estables)."
-	elif float(snap.get("p95_ms", 0.0)) > 50.0:
-		verdict = AuditReport.WARN
-		note += " La media alcanza 30 FPS pero el P95 indica tirones."
+	details["target_30fps_average_fps"] = 30.0
+	details["acceptance_rule"] = "avg_fps >= 30.0 AND p95_ms <= 33.3"
+	var passed := avg_fps >= 30.0 and p95 <= 33.3
+	var verdict := AuditReport.PASS if passed else AuditReport.WARN
+	var note := "Juego medido %.1f s en %d frames: %.2f FPS de media, mediana %.2f ms, P95 %.2f ms, P99 %.2f ms, max %.2f ms. Perfil %s." % [
+		duration_sec, window, avg_fps, p50, p95, float(snap.get("p99_ms", 0.0)), float(snap.get("max_ms", 0.0)), str(GameSettings.quality)]
+	if not passed:
+		note += " NO CUMPLE 30 FPS ESTABLES: se exige simultaneamente media >=30 FPS y P95 <=33.3 ms."
 	report.add_result("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", "renderer", verdict, details, note)
 
 

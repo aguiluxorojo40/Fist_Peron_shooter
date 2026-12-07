@@ -3,27 +3,35 @@ extends RefCounted
 ## Pure frame-time statistics over a fixed window of samples (milliseconds).
 
 var _samples: PackedFloat32Array = PackedFloat32Array()
-var capacity := 600
+var capacity := 18000
 var spike_threshold_ms := 33.4
 var _total_frames := 0
 var _spikes := 0
+var _total_duration_ms := 0.0
 
 
 func add_frame(ms: float) -> void:
 	if ms < 0.0:
 		return
 	_samples.append(ms)
-	if _samples.size() > capacity:
-		_samples = _samples.slice(_samples.size() - capacity)
 	_total_frames += 1
+	_total_duration_ms += ms
 	if ms > spike_threshold_ms:
 		_spikes += 1
+	if _samples.size() > capacity:
+		# Trim in batches to avoid copying the entire ring buffer every frame.
+		var trim_count := mini(600, _samples.size() - capacity)
+		for i in trim_count:
+			if _samples[i] > spike_threshold_ms:
+				_spikes -= 1
+		_samples = _samples.slice(trim_count)
 
 
 func clear() -> void:
 	_samples = PackedFloat32Array()
 	_total_frames = 0
 	_spikes = 0
+	_total_duration_ms = 0.0
 
 
 func sample_count() -> int:
@@ -62,9 +70,15 @@ func spike_count() -> int:
 	return _spikes
 
 
+func meets_30fps_target() -> bool:
+	return sample_count() > 0 and average_fps() >= 30.0 and percentile_ms(95.0) <= 33.3
+
+
 func summary() -> Dictionary:
 	return {
 		"frames_total": _total_frames, "window": _samples.size(),
+		"window_duration_sec": _window_duration_ms() / 1000.0,
+		"total_duration_sec": _total_duration_ms / 1000.0,
 		"avg_fps": average_fps(), "avg_ms": average_ms(),
 		"p50_ms": percentile_ms(50.0), "p95_ms": percentile_ms(95.0), "p99_ms": percentile_ms(99.0), "max_ms": max_ms(),
 		"spikes_over_%dms" % int(spike_threshold_ms): _spikes,
