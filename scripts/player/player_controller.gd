@@ -33,10 +33,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var motion := event as InputEventMouseMotion
-		rotate_y(-motion.relative.x * MOUSE_SENSITIVITY)
-		head.rotate_x(-motion.relative.y * MOUSE_SENSITIVITY)
-		head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
+		apply_look((event as InputEventMouseMotion).relative)
 	elif event.is_action_pressed("ui_cancel"):
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
@@ -47,8 +44,19 @@ func is_alive() -> bool:
 	return current_health > 0.0
 
 
+func apply_look(relative: Vector2) -> void:
+	rotate_y(-relative.x * MOUSE_SENSITIVITY)
+	head.rotate_x(-relative.y * MOUSE_SENSITIVITY)
+	head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
+
+
 func get_movement_input() -> Vector2:
 	return Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+
+
+## World-space direction for a movement input. Length is kept (<= 1) so analog input scales speed.
+func get_move_direction(input_vector: Vector2) -> Vector3:
+	return (global_transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).limit_length(1.0)
 
 
 func has_movement_intent() -> bool:
@@ -60,7 +68,7 @@ func physics_step(delta: float) -> void:
 		return
 
 	var input_vector := get_movement_input()
-	var direction := (global_transform.basis * Vector3(input_vector.x, 0.0, input_vector.y)).normalized()
+	var direction := get_move_direction(input_vector)
 	var speed := sprint_speed if Input.is_action_pressed("sprint") else walk_speed
 	var control := 1.0 if is_on_floor() else air_control
 

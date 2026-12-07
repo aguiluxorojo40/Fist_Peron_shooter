@@ -39,7 +39,7 @@ jobs:
         run: godot --headless --editor --path . --import
 
       - name: Run deterministic tests
-        run: tools/ci/run_tests.sh 35
+        run: tools/ci/run_tests.sh 52
 
       - name: Validate project startup
         shell: bash

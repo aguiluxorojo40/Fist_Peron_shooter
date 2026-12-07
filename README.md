@@ -38,7 +38,7 @@ Los sistemas específicos de entidades permanecen locales; el EventBus no sustit
 
 Cada PR y push a `main`/`develop` valida importación, pruebas headless y arranque. El editor Godot y los recursos importados se almacenan en caché por versión y huella de fuentes.
 
-La exportación Android debug está separada de CI y se ejecuta manualmente o por etiqueta de versión. Todavía debe validarse de extremo a extremo. El input táctil y la interfaz adaptativa son el siguiente bloque de trabajo antes de considerar Android listo.
+La exportación Android debug está separada de CI y se ejecuta manualmente o por etiqueta de versión. Todavía debe validarse de extremo a extremo. La capa táctil ya está integrada en la escena del HUD: joystick analógico, arrastre de cámara multitáctil y botones de disparo, salto, sprint y recarga. Se activa en dispositivos Android/iOS o con pantalla táctil. La exportación y la experiencia en dispositivo real siguen pendientes de validación; el HUD adaptativo y las pruebas de interacción Android son el siguiente bloque.
 
 ## Flujo Git
 
