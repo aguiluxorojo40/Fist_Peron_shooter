@@ -24,6 +24,7 @@ func _run() -> void:
 	_test_state_machine_lifecycle()
 	_test_save_document_round_trip()
 	_test_save_slot_io()
+	_test_save_recovery()
 	_test_dead_player_cannot_shoot()
 	_test_pause_and_app_lifecycle()
 	_test_pause_overlay()
@@ -224,6 +225,81 @@ func _test_pause_overlay() -> void:
 	EventBus.gameplay_pause_changed.emit(false)
 	_expect(not overlay.visible, "pause overlay hides on resume")
 	overlay.free()
+
+func _write_raw(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+
+
+func _test_save_recovery() -> void:
+	var manager := SaveManagerScript.new()
+	var slot: StringName = &"ci_recovery_slot"
+	var path := manager.get_save_file_path(slot)
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	manager.delete_save(slot)
+	var good_old := SaveManagerScript.encode_document({"gen": "old"})
+	var good_new := SaveManagerScript.encode_document({"gen": "new"})
+
+	_expect(SaveManagerScript.is_valid_document(good_new), "a complete document is valid")
+	_expect(SaveManagerScript.is_valid_document(SaveManagerScript.encode_document({})), "a document with an empty payload is valid")
+	_expect(not SaveManagerScript.is_valid_document(good_new.substr(0, good_new.length() / 2)), "a truncated document is invalid")
+	_expect(not SaveManagerScript.is_valid_document(""), "an empty file is invalid")
+
+	# Process killed between rename(save -> .bak) and rename(.tmp -> save): no main file.
+	_write_raw(path + ".bak", good_old)
+	_expect(manager.has_save(slot), "a backup alone counts as a save")
+	_expect(manager.load_game(slot).get("gen", "") == "old", "load recovers from the backup when the main file is missing")
+	_expect(FileAccess.file_exists(path) and not FileAccess.file_exists(path + ".bak"), "recovery restores the main file")
+	manager.delete_save(slot)
+
+	# Corrupt main file with a valid backup.
+	_write_raw(path, "{\"schema_version\": 1, \"payload\": {\"gen\"")
+	_write_raw(path + ".bak", good_old)
+	_expect(manager.load_game(slot).get("gen", "") == "old", "load recovers from the backup when the main file is corrupt")
+	_expect(FileAccess.file_exists(path + ".corrupt"), "the corrupt main file is kept for diagnostics")
+	manager.delete_save(slot)
+
+	# Complete temporary file with no main file (killed right before the final rename).
+	_write_raw(path + ".tmp", good_new)
+	_expect(manager.load_game(slot).get("gen", "") == "new", "a complete temporary file is recovered")
+	manager.delete_save(slot)
+
+	# A truncated temporary file is never trusted.
+	_write_raw(path + ".tmp", good_new.substr(0, 20))
+	_expect(manager.load_game(slot).is_empty(), "a truncated temporary file is not recovered")
+	manager.delete_save(slot)
+
+	# Nothing valid anywhere.
+	_write_raw(path, "garbage")
+	_expect(manager.load_game(slot).is_empty(), "an unreadable save without backup loads as empty")
+	manager.delete_save(slot)
+
+	# Saving over a corrupt file must not destroy the only good backup.
+	_write_raw(path, "garbage")
+	_write_raw(path + ".bak", good_old)
+	_expect(manager.save_game({"gen": "newest"}, slot) == OK, "saving over a corrupt file succeeds")
+	_expect(manager.load_game(slot).get("gen", "") == "newest", "the new save is readable")
+	_expect(FileAccess.file_exists(path + ".bak") and SaveManagerScript.is_valid_document(_read_file(path + ".bak")), "a corrupt save does not overwrite a good backup")
+	manager.delete_save(slot)
+
+	# Normal overwrite leaves no stray files; delete removes every variant.
+	manager.save_game({"gen": 1}, slot)
+	manager.save_game({"gen": 2}, slot)
+	_expect(manager.load_game(slot).get("gen", 0) == 2, "the latest save wins")
+	_expect(not FileAccess.file_exists(path + ".tmp") and not FileAccess.file_exists(path + ".bak"), "a normal save leaves no .tmp or .bak")
+	_write_raw(path + ".bak", good_old)
+	_write_raw(path + ".tmp", good_new)
+	_write_raw(path + ".corrupt", "x")
+	_expect(manager.delete_save(slot) == OK, "delete succeeds with leftovers present")
+	_expect(not manager.has_save(slot) and manager.load_game(slot).is_empty(), "a deleted slot cannot be resurrected")
+	_expect(not FileAccess.file_exists(path + ".tmp") and not FileAccess.file_exists(path + ".corrupt"), "delete removes every variant")
+	_expect(manager.get_save_file_path(&"bad slot").is_empty(), "invalid slot names have no path")
+	manager.free()
+
+
+func _read_file(path: String) -> String:
+	return FileAccess.get_file_as_string(path)
 
 
 func _expect(condition: bool, description: String) -> void:
