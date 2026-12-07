@@ -2,6 +2,12 @@ class_name HitscanWeapon
 extends Node3D
 
 signal ammunition_changed(magazine: int, reserve: int)
+## A valid shot was fired. `result`: origin, end, hit (bool), position, normal, collider, damaged (bool).
+## Presentation (flash, recoil, tracer, impact, audio) listens to this; damage logic never depends on it.
+signal fired(result: Dictionary)
+## The trigger was pulled on an empty magazine (rate limited). No shot, no ammo change.
+signal dry_fired
+signal reloaded(rounds_loaded: int)
 
 @export var damage := 34.0
 @export var rounds_per_minute := 420.0
@@ -9,9 +15,12 @@ signal ammunition_changed(magazine: int, reserve: int)
 @export var starting_reserve := 120
 @export var range := 100.0
 
+const DRY_FIRE_INTERVAL_USEC := 250_000
+
 var magazine_ammo: int
 var reserve_ammo: int
 var _next_fire_time_usec := 0
+var _next_dry_time_usec := 0
 var _active := true
 var _shooter: CollisionObject3D
 
@@ -45,7 +54,13 @@ func _process(_delta: float) -> void:
 
 
 func fire() -> void:
-	if not _active or magazine_ammo <= 0:
+	if not _active:
+		return
+	if magazine_ammo <= 0:
+		var dry_now := Time.get_ticks_usec()
+		if dry_now >= _next_dry_time_usec:
+			_next_dry_time_usec = dry_now + DRY_FIRE_INTERVAL_USEC
+			dry_fired.emit()
 		return
 
 	var camera := get_parent() as Camera3D
@@ -70,12 +85,20 @@ func fire() -> void:
 		query.exclude = [_shooter.get_rid()]
 
 	var hit := camera.get_world_3d().direct_space_state.intersect_ray(query)
-	if hit.is_empty():
-		return
-
-	var target: Object = hit.get("collider")
-	if target != null and target.has_method("take_damage"):
-		target.call("take_damage", maxf(damage, 0.0))
+	var result := {
+		"origin": query.from, "end": query.to, "hit": not hit.is_empty(),
+		"position": query.to, "normal": Vector3.ZERO, "collider": null, "damaged": false,
+	}
+	if not hit.is_empty():
+		result["position"] = hit["position"]
+		result["end"] = hit["position"]
+		result["normal"] = hit["normal"]
+		var target: Object = hit.get("collider")
+		result["collider"] = target
+		if target != null and target.has_method("take_damage"):
+			target.call("take_damage", maxf(damage, 0.0))
+			result["damaged"] = true
+	fired.emit(result)
 
 
 func reload() -> void:
@@ -86,6 +109,7 @@ func reload() -> void:
 	magazine_ammo += loaded
 	reserve_ammo -= loaded
 	_publish_ammo()
+	reloaded.emit(loaded)
 
 
 ## Emits the local signal always, and the global one only for the local player's weapon.

@@ -951,40 +951,83 @@ func _v09_shot_feedback() -> void:
 	var p := _spawn_player()
 	AuditProps.box(_set, Vector3(0, 2, -6), Vector3(8, 4, 0.5), AuditProps.lit(Color(0.4, 0.45, 0.55)), true)
 	await _physics_frames(8)
+	var cam := _player_camera(p)
 	var weapon := p.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var dry_events: Array[int] = [0]
+	weapon.dry_fired.connect(func() -> void: dry_events[0] += 1)
 	var a1 := await _grab()
 	var a2 := await _grab()
 	var baseline := ImageProbe.diff_fraction(a1, a2, 0.02, 2)
+	var muzzle_px := _muzzle_screen_position(p, cam)
+	var impact_px := Vector2(float(_size.x) * 0.5, float(_size.y) * 0.5)  # crosshair: the ray hits the wall here
 	var ammo_before := weapon.magazine_ammo
 	weapon.fire()
-	var b_fast := await _grab(0)
-	var b_slow := await _grab(3)
-	var c := await _grab(6)
+	var b := await _grab(0)
+	var c := await _grab(2)
 	var ammo_after := weapon.magazine_ammo
-	var d_fast := ImageProbe.diff_fraction(a1, b_fast, 0.02, 2)
-	var d_slow := ImageProbe.diff_fraction(a1, b_slow, 0.02, 2)
-	var d_late := ImageProbe.diff_fraction(a1, c, 0.02, 2)
-	var best := maxf(d_fast, maxf(d_slow, d_late))
+	var flash_rect := Rect2i(int(muzzle_px.x) - 70, int(muzzle_px.y) - 70, 140, 140)
+	var impact_rect := Rect2i(int(impact_px.x) - 45, int(impact_px.y) - 45, 90, 90)
+	var flash_gain := ImageProbe.luma(ImageProbe.mean_color(b, flash_rect, 2)) - ImageProbe.luma(ImageProbe.mean_color(a1, flash_rect, 2))
+	var flash_diff := ImageProbe.diff_fraction_in(a1, b, flash_rect, 0.05)
+	var impact_diff := maxf(ImageProbe.diff_fraction_in(a1, b, impact_rect, 0.05), ImageProbe.diff_fraction_in(a1, c, impact_rect, 0.05))
+	var tracer_rect := Rect2i(int(minf(muzzle_px.x, impact_px.x)), int(minf(muzzle_px.y, impact_px.y)), int(absf(impact_px.x - muzzle_px.x)) + 1, int(absf(impact_px.y - muzzle_px.y)) + 1)
+	var tracer_diff := maxf(ImageProbe.diff_fraction_in(a1, b, tracer_rect, 0.05), ImageProbe.diff_fraction_in(a1, c, tracer_rect, 0.05))
+	var whole := maxf(ImageProbe.diff_fraction(a1, b, 0.02, 2), ImageProbe.diff_fraction(a1, c, 0.02, 2))
 	_keep("V09_before_shot", a1)
-	_keep("V09_frame_after_shot", b_fast)
+	_keep("V09_frame_after_shot", b)
+	_keep("V09_two_frames_after_shot", c)
+	# dry fire: the image must not change, the dry event must fire
+	var settled := await _grab(20)
+	weapon.magazine_ammo = 0
+	weapon._next_dry_time_usec = 0
+	weapon.fire()
+	var dry := await _grab(0)
+	var dry_diff := ImageProbe.diff_fraction(settled, dry, 0.02, 2)
 	var details := {
 		"ammo_before": ammo_before, "ammo_after": ammo_after, "shot_registered_by_logic": ammo_after < ammo_before,
 		"baseline_noise_changed_pixel_fraction": baseline,
-		"changed_pixel_fraction_next_frame": d_fast,
-		"changed_pixel_fraction_after_3_frames": d_slow,
-		"changed_pixel_fraction_after_9_frames": d_late,
+		"muzzle_screen_px": str(muzzle_px),
+		"flash_region_luma_gain": flash_gain, "flash_region_changed_fraction": flash_diff,
+		"impact_region_changed_fraction": impact_diff, "tracer_region_changed_fraction": tracer_diff,
+		"whole_frame_changed_fraction": whole,
+		"dry_fire_event_received": dry_events[0] == 1, "dry_fire_changed_fraction": dry_diff,
 	}
+	var failures := PackedStringArray()
+	var warnings := PackedStringArray()
+	if ammo_after >= ammo_before:
+		failures.append("el disparo no se registro")
+	if flash_gain < 0.01 or flash_diff <= baseline + 0.002:
+		failures.append("fogonazo no visible en la boca")
+	if impact_diff <= baseline + 0.002:
+		failures.append("impacto no visible en la superficie")
+	if tracer_diff <= baseline + 0.002:
+		warnings.append("tracer no detectado")
+	if dry_events[0] != 1:
+		failures.append("disparo seco sin evento")
+	if dry_diff > baseline + 0.0005:
+		failures.append("el disparo seco cambia la imagen")
 	var verdict := AuditReport.PASS
 	var suspect := "feedback"
-	var note := "Se dispara por la interfaz interna y se compara la imagen real antes/despues. Si la logica registra el disparo y la imagen no cambia, falta feedback visual (no hay fallo de logica)."
-	if ammo_after >= ammo_before:
+	var note := "Se dispara por la interfaz interna y se compara la imagen real por regiones (boca del arma, superficie alcanzada, trayectoria) antes y despues; el disparo seco no debe cambiar nada."
+	if not failures.is_empty():
 		verdict = AuditReport.FAIL
-		suspect = "physics"
-		note = "El disparo no se registro (municion sin cambio): no se puede evaluar feedback."
-	elif best <= baseline + 0.0005:
-		verdict = AuditReport.FAIL
-		note = "El disparo se registra (municion %d -> %d) pero la imagen NO cambia (%.4f%% de pixeles, ruido base %.4f%%): no hay fogonazo, trazador ni impacto visible." % [ammo_before, ammo_after, best * 100.0, baseline * 100.0]
+		note = "Fallos: %s. Municion %d -> %d, %.4f%% de pixeles cambian (ruido base %.4f%%)." % [", ".join(failures), ammo_before, ammo_after, whole * 100.0, baseline * 100.0]
+	elif not warnings.is_empty():
+		verdict = AuditReport.WARN
+		note = "Avisos: %s." % ", ".join(warnings)
 	report.add_result("V09", "Feedback visual del disparo", suspect, verdict, details, note)
+
+
+## Screen position of the muzzle in the sandbox viewport. The muzzle node lives under the weapon or its viewmodel.
+func _muzzle_screen_position(p: PlayerController, cam: Camera3D) -> Vector2:
+	var muzzle := p.find_child("Muzzle", true, false) as Node3D
+	if muzzle == null:
+		return Vector2(float(_size.x) * 0.7, float(_size.y) * 0.8)
+	var view_cam := muzzle.get_viewport().get_camera_3d()
+	var weapon_cam := p.find_child("WeaponCamera", true, false) as Camera3D
+	if weapon_cam != null:
+		return weapon_cam.unproject_position(muzzle.global_position)
+	return (view_cam if view_cam != null else cam).unproject_position(muzzle.global_position)
 
 
 # --------------------------------------------------------------------------------------------------

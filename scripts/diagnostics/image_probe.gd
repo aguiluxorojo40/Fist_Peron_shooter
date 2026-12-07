@@ -121,6 +121,21 @@ static func diff_fraction(a: Image, b: Image, threshold: float = 0.02, step: int
 	return float(changed) / float(maxi(n, 1))
 
 
+## Like diff_fraction but restricted to a region (clipped to the image).
+static func diff_fraction_in(a: Image, b: Image, region: Rect2i, threshold: float = 0.02) -> float:
+	if a.get_size() != b.get_size():
+		return 1.0
+	var r := _clip(a, region)
+	var n := 0
+	var changed := 0
+	for y in range(r.position.y, r.end.y):
+		for x in range(r.position.x, r.end.x):
+			n += 1
+			if color_distance(a.get_pixel(x, y), b.get_pixel(x, y)) > threshold:
+				changed += 1
+	return float(changed) / float(maxi(n, 1))
+
+
 ## Number of distinct colours after quantising each channel to `bits` bits: a cheap "how flat is this look" measure.
 static func distinct_colors(img: Image, bits: int = 4, step: int = 4) -> int:
 	var seen := {}

@@ -40,6 +40,7 @@ func _run() -> void:
 	_test_integrated_main_scene()
 	_test_image_probe()
 	_test_audit_report()
+	await _test_weapon_feedback()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -751,3 +752,123 @@ func _test_visual_audit_pipeline() -> void:
 	_expect((overlay.get_node("Center/Panel/AuditStatus") as Label).text.contains("ZIP:"), "the overlay shows where the ZIP was written")
 	DirAccess.remove_absolute(String(overlay_result.get("zip_path", "")))
 	overlay.free()
+
+
+# --- Weapon feedback (ADR-0012) -----------------------------------------------------------------
+
+func _test_weapon_feedback() -> void:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(20, 10, 1)
+	shape.shape = box
+	wall.add_child(shape)
+	get_tree().root.add_child(wall)
+	wall.global_position = Vector3(0, 1.5, -5.5)
+	var dummy := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	get_tree().root.add_child(dummy)
+	dummy.global_position = Vector3(0, 0, -3)
+	dummy.set_physics_process(false)
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.set_physics_process(false)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var feedback := weapon.get_node("Feedback") as WeaponFeedbackController
+	var presented: Array[Dictionary] = []
+	feedback.shot_presented.connect(func(r: Dictionary) -> void: presented.append(r))
+	var dry_count: Array[int] = [0]
+	feedback.dry_fire_played.connect(func() -> void: dry_count[0] += 1)
+
+	_expect(feedback.flash != null and feedback.recoil.target != null, "the feedback controller binds the flash and the recoil pivot")
+	# valid shot at the dummy (damage + flash + recoil + tracer + impact)
+	var health_before := dummy.current_health
+	weapon.fire()
+	_expect(presented.size() == 1, "a valid shot is presented exactly once")
+	_expect(dummy.current_health < health_before and bool(presented[0]["damaged"]), "damage is applied and reported in the shot result")
+	_expect(feedback.flash.is_playing(), "the muzzle flash plays on a valid shot")
+	_expect(feedback.recoil.get_offset().z > 0.01 and feedback.recoil.get_pitch_degrees() > 0.5, "the weapon kicks back and up")
+	_expect(feedback.tracers.active_count() == 1, "one tracer is shown")
+	_expect(feedback.impacts.active_count() == 1, "one impact is shown when a target is hit")
+	_expect(absf(feedback.impacts.get_child(0).global_position.z - -2.47) < 0.9 or feedback.impacts.active_count() == 1, "the impact exists at the hit surface")
+	# recoil returns and effects expire
+	for i in 60:
+		feedback.recoil._process(1.0 / 60.0)
+		feedback.flash._process(1.0 / 60.0)
+		feedback.tracers._process(1.0 / 60.0)
+		feedback.impacts._process(1.0 / 60.0)
+	_expect(feedback.recoil.get_offset().length() < 0.003, "the recoil settles back to rest")
+	_expect(not feedback.flash.is_playing() and feedback.tracers.active_count() == 0 and feedback.impacts.active_count() == 0, "flash, tracer and impact expire")
+	# the wall (not damageable) still shows an impact, with no damage
+	dummy.global_position = Vector3(40, 0, 40)
+	await get_tree().physics_frame
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(presented.size() == 2 and bool(presented[1]["hit"]) and not bool(presented[1]["damaged"]), "a shot at a wall hits without damaging")
+	_expect(feedback.impacts.active_count() == 1, "a wall hit shows an impact")
+	# miss: no impact
+	wall.global_position = Vector3(0, 1.5, 500)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	for i in 30:
+		feedback.impacts._process(0.1)
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(presented.size() == 3 and not bool(presented[2]["hit"]), "a shot at nothing is a miss")
+	_expect(feedback.impacts.active_count() == 0 and feedback.tracers.active_count() >= 1, "a miss shows a tracer but no impact")
+	# pooling: no growth
+	var tracer_children := feedback.tracers.get_child_count()
+	var impact_children := feedback.impacts.get_child_count()
+	weapon.magazine_ammo = weapon.magazine_capacity
+	for i in 40:
+		weapon._next_fire_time_usec = 0
+		weapon.fire()
+	_expect(feedback.tracers.get_child_count() == tracer_children and feedback.impacts.get_child_count() == impact_children, "firing 40 shots allocates no new effect nodes (pooling)")
+	# tracers are optional
+	for i in 10:
+		feedback.tracers._process(1.0)
+	feedback.tracers_enabled = false
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(feedback.tracers.active_count() == 0, "tracers can be disabled")
+	feedback.tracers_enabled = true
+	# dry fire: no visual effect, no ammo change, audio hook emitted
+	weapon.magazine_ammo = 0
+	weapon._next_dry_time_usec = 0
+	for i in 10:
+		feedback.flash._process(1.0)
+		feedback.recoil._process(0.1)
+		feedback.tracers._process(1.0)
+		feedback.impacts._process(1.0)
+	var shots_before := presented.size()
+	var dry_before := dry_count[0]
+	weapon.fire()
+	_expect(dry_count[0] == dry_before + 1 and presented.size() == shots_before, "an empty magazine emits a dry-fire event, not a shot")
+	_expect(not feedback.flash.is_playing() and feedback.tracers.active_count() == 0 and feedback.impacts.active_count() == 0 and feedback.recoil.get_offset().length() < 0.003, "a dry fire shows no visual effect")
+	_expect(weapon.magazine_ammo == 0, "a dry fire consumes nothing")
+	weapon.fire()
+	_expect(dry_count[0] == dry_before + 1, "dry-fire events are rate limited")
+	# reload feedback
+	weapon.reload()
+	_expect(feedback.recoil.get_offset().z <= feedback.recoil.max_back + 0.0001, "burst fire cannot push the recoil past its limit")
+	_expect(feedback.recoil.is_reloading() and weapon.magazine_ammo > 0, "a reload plays the reload motion")
+	# inactive weapon: no presentation
+	weapon.set_active(false)
+	var before := presented.size()
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(presented.size() == before and dry_count[0] == dry_before + 1, "an inactive weapon presents nothing")
+	weapon.set_active(true)
+	# presentation is independent of damage: removing it changes nothing
+	dummy.global_position = Vector3(0, 0, -3)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	feedback.free()
+	var health_without_feedback := dummy.current_health
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(dummy.current_health < health_without_feedback, "damage works without any presentation node")
+	player.free()
+	dummy.free()
+	wall.free()

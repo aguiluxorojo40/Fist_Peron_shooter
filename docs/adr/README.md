@@ -1,0 +1,8 @@
+# Architecture Decision Records
+
+New ADRs live here (ADR-0012 onwards) as requested for the visual-correction work. ADR-0001 to ADR-0011 predate this
+folder and remain in [`docs/architecture/`](../architecture/); they are not moved so existing links and PR history stay valid.
+
+| ADR | Title |
+|---|---|
+| [0012](ADR-0012-weapon-feedback.md) | Weapon feedback: separate presentation from damage logic |
