@@ -21,6 +21,7 @@ func _ready() -> void:
 	_resume_button.pressed.connect(_on_resume_pressed)
 	_copy_button.pressed.connect(copy_log_to_clipboard)
 	_audit_button.pressed.connect(_on_audit_pressed)
+	_populate_quality_selector()
 	_quality_selector.item_selected.connect(_on_quality_selected)
 	_sync_quality_selector()
 	EventBus.gameplay_pause_changed.connect(_on_pause_changed)
@@ -37,6 +38,14 @@ func _on_pause_changed(is_paused: bool) -> void:
 
 func _on_resume_pressed() -> void:
 	AppLifecycle.request_resume()
+
+
+func _populate_quality_selector() -> void:
+	if _quality_selector == null:
+		return
+	_quality_selector.clear()
+	for profile in QualityProfile.ALL:
+		_quality_selector.add_item(str(profile).to_upper())
 
 
 func _sync_quality_selector() -> void:
