@@ -1,7 +1,10 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=19 format=3]
 [ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="1_player"]
 [ext_resource type="PackedScene" path="res://scenes/enemies/training_dummy.tscn" id="2_enemy"]
 [ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="3_hud"]
+[ext_resource type="Texture2D" path="res://assets/textures/floor_tiles.png" id="4_floor"]
+[ext_resource type="Texture2D" path="res://assets/textures/wall_panels.png" id="5_wall"]
+[ext_resource type="Texture2D" path="res://assets/textures/crate.png" id="6_crate"]
 [sub_resource type="BoxMesh" id="BoxMesh_floor"]
 size = Vector3(32, 1, 32)
 [sub_resource type="BoxShape3D" id="BoxShape_floor"]
@@ -11,11 +14,26 @@ size = Vector3(32, 4, 1)
 [sub_resource type="BoxShape3D" id="BoxShape_wall"]
 size = Vector3(32, 4, 1)
 [sub_resource type="StandardMaterial3D" id="Material_floor"]
-albedo_color = Color(0.12, 0.15, 0.19, 1)
+albedo_color = Color(1, 1, 1, 1)
+albedo_texture = ExtResource("4_floor")
 roughness = 0.92
+uv1_scale = Vector3(0.25, 0.25, 0.25)
+uv1_triplanar = true
 [sub_resource type="StandardMaterial3D" id="Material_wall"]
-albedo_color = Color(0.2, 0.25, 0.31, 1)
+albedo_color = Color(1, 1, 1, 1)
+albedo_texture = ExtResource("5_wall")
 roughness = 0.86
+uv1_scale = Vector3(0.25, 0.25, 0.25)
+uv1_triplanar = true
+[sub_resource type="BoxMesh" id="BoxMesh_crate"]
+size = Vector3(1.4, 1.4, 1.4)
+[sub_resource type="BoxShape3D" id="BoxShape_crate"]
+size = Vector3(1.4, 1.4, 1.4)
+[sub_resource type="StandardMaterial3D" id="Material_crate"]
+albedo_texture = ExtResource("6_crate")
+roughness = 0.8
+uv1_scale = Vector3(0.7, 0.7, 0.7)
+uv1_triplanar = true
 [node name="TestArena" type="Node3D"]
 [node name="Floor" type="StaticBody3D" parent="."]
 position = Vector3(0, -0.5, 0)
@@ -54,6 +72,38 @@ shape = SubResource("BoxShape_wall")
 [node name="MeshInstance3D" type="MeshInstance3D" parent="EastWall"]
 mesh = SubResource("BoxMesh_wall")
 surface_material_override/0 = SubResource("Material_wall")
+[node name="Crate1" type="StaticBody3D" parent="."]
+position = Vector3(-5, 0.7, -2)
+rotation_degrees = Vector3(0, 20, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Crate1"]
+shape = SubResource("BoxShape_crate")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Crate1"]
+mesh = SubResource("BoxMesh_crate")
+surface_material_override/0 = SubResource("Material_crate")
+[node name="Crate2" type="StaticBody3D" parent="."]
+position = Vector3(6, 0.7, -4)
+rotation_degrees = Vector3(0, -15, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Crate2"]
+shape = SubResource("BoxShape_crate")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Crate2"]
+mesh = SubResource("BoxMesh_crate")
+surface_material_override/0 = SubResource("Material_crate")
+[node name="Crate3" type="StaticBody3D" parent="."]
+position = Vector3(-3, 0.7, 3)
+rotation_degrees = Vector3(0, 40, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Crate3"]
+shape = SubResource("BoxShape_crate")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Crate3"]
+mesh = SubResource("BoxMesh_crate")
+surface_material_override/0 = SubResource("Material_crate")
+[node name="Crate4" type="StaticBody3D" parent="."]
+position = Vector3(8, 0.7, 2)
+rotation_degrees = Vector3(0, 5, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Crate4"]
+shape = SubResource("BoxShape_crate")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Crate4"]
+mesh = SubResource("BoxMesh_crate")
+surface_material_override/0 = SubResource("Material_crate")
 [node name="Player" parent="." instance=ExtResource("1_player")]
 position = Vector3(0, 0, 8)
 [node name="TrainingDummy" parent="." instance=ExtResource("2_enemy")]
