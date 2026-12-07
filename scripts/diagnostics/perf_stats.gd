@@ -83,3 +83,10 @@ func summary() -> Dictionary:
 		"p50_ms": percentile_ms(50.0), "p95_ms": percentile_ms(95.0), "p99_ms": percentile_ms(99.0), "max_ms": max_ms(),
 		"spikes_over_%dms" % int(spike_threshold_ms): _spikes,
 	}
+
+
+func _window_duration_ms() -> float:
+	var total := 0.0
+	for sample in _samples:
+		total += sample
+	return total
