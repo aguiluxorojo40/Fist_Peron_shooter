@@ -24,7 +24,8 @@ func _ready() -> void:
 	add_to_group("player")
 	maximum_health = maxf(maximum_health, 1.0)
 	current_health = maximum_health
-	health_changed.emit(current_health, maximum_health)
+	_publish_health()
+	EventBus.hud_refresh_requested.connect(_publish_health)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -39,6 +40,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
 	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _publish_health() -> void:
+	health_changed.emit(current_health, maximum_health)
+	EventBus.player_health_changed.emit(current_health, maximum_health)
 
 
 func is_alive() -> bool:
@@ -78,7 +84,7 @@ func take_damage(amount: float) -> void:
 		return
 
 	current_health = maxf(current_health - amount, 0.0)
-	health_changed.emit(current_health, maximum_health)
+	_publish_health()
 
 	if current_health <= 0.0:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

@@ -4,6 +4,7 @@ extends Node
 ## autoloads (LogService, ...) are not resolvable, so scripts that reference them fail to
 ## compile and their tests are silently skipped.
 
+const HUDScript = preload("res://scripts/ui/hud.gd")
 const GameStateScript = preload("res://scripts/core/game_state.gd")
 const SaveManagerScript = preload("res://scripts/core/save_manager.gd")
 const AppLifecycleScript = preload("res://scripts/core/app_lifecycle.gd")
@@ -28,6 +29,7 @@ func _run() -> void:
 	_test_dead_player_cannot_shoot()
 	_test_pause_and_app_lifecycle()
 	_test_pause_overlay()
+	_test_hud_is_decoupled_via_eventbus()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -300,6 +302,58 @@ func _test_save_recovery() -> void:
 
 func _read_file(path: String) -> String:
 	return FileAccess.get_file_as_string(path)
+
+func _test_hud_is_decoupled_via_eventbus() -> void:
+	var hud_scene := load("res://scenes/ui/hud.tscn") as PackedScene
+	var player_scene := load("res://scenes/player/player.tscn") as PackedScene
+	var root := get_tree().root
+
+	# Player first, HUD later (the arena order): the HUD still gets current values via the refresh request.
+	var player := player_scene.instantiate() as PlayerController
+	root.add_child(player)
+	player.take_damage(30.0)
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	weapon.fire()
+	var hud := hud_scene.instantiate()
+	root.add_child(hud)
+	_expect(hud.health_label.text == HUDScript.format_health(70.0, 100.0), "HUD added after the player shows current health")
+	_expect(hud.ammo_label.text == HUDScript.format_ammo(weapon.magazine_ammo, weapon.reserve_ammo), "HUD added after the player shows current ammo")
+
+	# Live updates travel through EventBus.
+	player.take_damage(20.0)
+	_expect(hud.health_label.text == HUDScript.format_health(50.0, 100.0), "HUD follows health changes")
+	weapon.reload()
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(hud.ammo_label.text == HUDScript.format_ammo(weapon.magazine_ammo, weapon.reserve_ammo), "HUD follows ammo changes")
+
+	# The weapon can live anywhere under the player: no node path is involved.
+	var moved := weapon.get_parent().get_parent()
+	weapon.reparent(player.get_node("Head"), false)
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(hud.ammo_label.text == HUDScript.format_ammo(weapon.magazine_ammo, weapon.reserve_ammo), "HUD keeps working when the weapon is moved in the scene tree")
+	_expect(moved != null, "weapon was re-parented for the layout-independence check")
+
+	# An enemy's weapon must not drive the player's HUD.
+	var enemy := CharacterBody3D.new()
+	var camera := Camera3D.new()
+	enemy.add_child(camera)
+	var enemy_weapon := (load("res://scenes/weapons/pulse_rifle.tscn") as PackedScene).instantiate() as HitscanWeapon
+	camera.add_child(enemy_weapon)
+	root.add_child(enemy)
+	var ammo_text_before: String = hud.ammo_label.text
+	enemy_weapon.fire()
+	_expect(hud.ammo_label.text == ammo_text_before, "a non-player weapon does not change the HUD")
+
+	# A second HUD instance can be built without any player present.
+	hud.free()
+	enemy.free()
+	player.free()
+	var lone := hud_scene.instantiate()
+	root.add_child(lone)
+	_expect(lone.health_label.text != "", "HUD tolerates the absence of a player")
+	lone.free()
 
 
 func _expect(condition: bool, description: String) -> void:

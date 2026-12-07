@@ -19,10 +19,11 @@ var _shooter: CollisionObject3D
 func _ready() -> void:
 	magazine_ammo = maxi(magazine_capacity, 0)
 	reserve_ammo = maxi(starting_reserve, 0)
-	ammunition_changed.emit(magazine_ammo, reserve_ammo)
 	_shooter = _find_shooter()
 	if _shooter != null and _shooter.has_signal(&"died"):
 		_shooter.connect(&"died", _on_shooter_died)
+	EventBus.hud_refresh_requested.connect(_publish_ammo)
+	_publish_ammo()
 
 
 ## A disabled weapon neither fires nor reloads (e.g. its owner is dead).
@@ -59,7 +60,7 @@ func fire() -> void:
 
 	_next_fire_time_usec = now + interval
 	magazine_ammo -= 1
-	ammunition_changed.emit(magazine_ammo, reserve_ammo)
+	_publish_ammo()
 
 	var query := PhysicsRayQueryParameters3D.create(
 		camera.global_position,
@@ -84,7 +85,14 @@ func reload() -> void:
 	var loaded := mini(magazine_capacity - magazine_ammo, reserve_ammo)
 	magazine_ammo += loaded
 	reserve_ammo -= loaded
+	_publish_ammo()
+
+
+## Emits the local signal always, and the global one only for the local player's weapon.
+func _publish_ammo() -> void:
 	ammunition_changed.emit(magazine_ammo, reserve_ammo)
+	if _shooter != null and _shooter.is_in_group("player"):
+		EventBus.weapon_ammo_changed.emit(magazine_ammo, reserve_ammo)
 
 
 func _find_shooter() -> CollisionObject3D:
