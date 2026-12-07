@@ -1,7 +1,8 @@
-[gd_scene load_steps=19 format=3]
+[gd_scene load_steps=38 format=3]
 [ext_resource type="PackedScene" path="res://scenes/player/player.tscn" id="1_player"]
 [ext_resource type="PackedScene" path="res://scenes/enemies/training_dummy.tscn" id="2_enemy"]
 [ext_resource type="PackedScene" path="res://scenes/ui/hud.tscn" id="3_hud"]
+[ext_resource type="Script" path="res://scripts/levels/arena_batcher.gd" id="7_batch"]
 [ext_resource type="Texture2D" path="res://assets/textures/floor_tiles.png" id="4_floor"]
 [ext_resource type="Texture2D" path="res://assets/textures/wall_panels.png" id="5_wall"]
 [ext_resource type="Texture2D" path="res://assets/textures/crate.png" id="6_crate"]
@@ -30,7 +31,46 @@ size = Vector3(1.4, 1.4, 1.4)
 [sub_resource type="StandardMaterial3D" id="Material_crate"]
 albedo_texture = ExtResource("6_crate")
 roughness = 0.8
+[sub_resource type="BoxMesh" id="Mesh_pillar"]
+size = Vector3(1.2, 4, 1.2)
+[sub_resource type="BoxShape3D" id="Shape_pillar"]
+size = Vector3(1.2, 4, 1.2)
+[sub_resource type="BoxMesh" id="Mesh_barrier"]
+size = Vector3(4, 1.1, 0.5)
+[sub_resource type="BoxShape3D" id="Shape_barrier"]
+size = Vector3(4, 1.1, 0.5)
+[sub_resource type="CylinderMesh" id="Mesh_barrel"]
+top_radius = 0.38
+bottom_radius = 0.38
+height = 1.1
+radial_segments = 14
+[sub_resource type="CylinderShape3D" id="Shape_barrel"]
+radius = 0.38
+height = 1.1
+[sub_resource type="BoxMesh" id="Mesh_trim"]
+size = Vector3(32, 0.14, 0.06)
+[sub_resource type="CylinderMesh" id="Mesh_ring"]
+top_radius = 3.0
+bottom_radius = 3.0
+height = 0.02
+radial_segments = 40
+[sub_resource type="StandardMaterial3D" id="Material_trim"]
+albedo_color = Color(0.1, 0.55, 0.65, 1)
+emission_enabled = true
+emission = Color(0.1, 0.9, 1, 1)
+emission_energy_multiplier = 1.6
+[sub_resource type="StandardMaterial3D" id="Material_barrel"]
+albedo_color = Color(0.85, 0.38, 0.08, 1)
+metallic = 0.25
+roughness = 0.5
+[sub_resource type="StandardMaterial3D" id="Material_ring"]
+albedo_color = Color(0.1, 0.12, 0.15, 1)
+emission_enabled = true
+emission = Color(0.9, 0.42, 0.08, 1)
+emission_energy_multiplier = 0.25
+roughness = 0.6
 [node name="TestArena" type="Node3D"]
+script = ExtResource("7_batch")
 [node name="Floor" type="StaticBody3D" parent="."]
 position = Vector3(0, -0.5, 0)
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Floor"]
@@ -100,8 +140,164 @@ shape = SubResource("BoxShape_crate")
 [node name="MeshInstance3D" type="MeshInstance3D" parent="Crate4"]
 mesh = SubResource("BoxMesh_crate")
 surface_material_override/0 = SubResource("Material_crate")
+[node name="Pillar1" type="StaticBody3D" parent="."]
+position = Vector3(-9, 2, -9)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pillar1"]
+shape = SubResource("Shape_pillar")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pillar1"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Pillar2" type="StaticBody3D" parent="."]
+position = Vector3(9, 2, -9)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pillar2"]
+shape = SubResource("Shape_pillar")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pillar2"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Pillar3" type="StaticBody3D" parent="."]
+position = Vector3(-9, 2, 9)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pillar3"]
+shape = SubResource("Shape_pillar")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pillar3"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Pillar4" type="StaticBody3D" parent="."]
+position = Vector3(9, 2, 9)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Pillar4"]
+shape = SubResource("Shape_pillar")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Pillar4"]
+mesh = SubResource("Mesh_pillar")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Barrier1" type="StaticBody3D" parent="."]
+position = Vector3(-4, 0.55, -9)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrier1"]
+shape = SubResource("Shape_barrier")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrier1"]
+mesh = SubResource("Mesh_barrier")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Barrier2" type="StaticBody3D" parent="."]
+position = Vector3(4.5, 0.55, -8)
+rotation_degrees = Vector3(0, 25, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrier2"]
+shape = SubResource("Shape_barrier")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrier2"]
+mesh = SubResource("Mesh_barrier")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Barrier3" type="StaticBody3D" parent="."]
+position = Vector3(4, 0.55, 3)
+rotation_degrees = Vector3(0, 90, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrier3"]
+shape = SubResource("Shape_barrier")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrier3"]
+mesh = SubResource("Mesh_barrier")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Barrier4" type="StaticBody3D" parent="."]
+position = Vector3(-10, 0.55, 0)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrier4"]
+shape = SubResource("Shape_barrier")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrier4"]
+mesh = SubResource("Mesh_barrier")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Barrier5" type="StaticBody3D" parent="."]
+position = Vector3(10, 0.55, -1)
+rotation_degrees = Vector3(0, 90, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrier5"]
+shape = SubResource("Shape_barrier")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrier5"]
+mesh = SubResource("Mesh_barrier")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Barrier6" type="StaticBody3D" parent="."]
+position = Vector3(2, 0.55, 10)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrier6"]
+shape = SubResource("Shape_barrier")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrier6"]
+mesh = SubResource("Mesh_barrier")
+surface_material_override/0 = SubResource("Material_wall")
+[node name="Barrel1" type="StaticBody3D" parent="."]
+position = Vector3(-14, 0.55, -13)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrel1"]
+shape = SubResource("Shape_barrel")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrel1"]
+mesh = SubResource("Mesh_barrel")
+surface_material_override/0 = SubResource("Material_barrel")
+[node name="Barrel2" type="StaticBody3D" parent="."]
+position = Vector3(-13, 0.55, -14.2)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrel2"]
+shape = SubResource("Shape_barrel")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrel2"]
+mesh = SubResource("Mesh_barrel")
+surface_material_override/0 = SubResource("Material_barrel")
+[node name="Barrel3" type="StaticBody3D" parent="."]
+position = Vector3(14, 0.55, 13.5)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrel3"]
+shape = SubResource("Shape_barrel")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrel3"]
+mesh = SubResource("Mesh_barrel")
+surface_material_override/0 = SubResource("Material_barrel")
+[node name="Barrel4" type="StaticBody3D" parent="."]
+position = Vector3(13.2, 0.55, 14.3)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrel4"]
+shape = SubResource("Shape_barrel")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrel4"]
+mesh = SubResource("Mesh_barrel")
+surface_material_override/0 = SubResource("Material_barrel")
+[node name="Barrel5" type="StaticBody3D" parent="."]
+position = Vector3(-14.2, 0.55, 12)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrel5"]
+shape = SubResource("Shape_barrel")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrel5"]
+mesh = SubResource("Mesh_barrel")
+surface_material_override/0 = SubResource("Material_barrel")
+[node name="Barrel6" type="StaticBody3D" parent="."]
+position = Vector3(14, 0.55, -12)
+rotation_degrees = Vector3(0, 0, 0)
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Barrel6"]
+shape = SubResource("Shape_barrel")
+[node name="MeshInstance3D" type="MeshInstance3D" parent="Barrel6"]
+mesh = SubResource("Mesh_barrel")
+surface_material_override/0 = SubResource("Material_barrel")
+[node name="TrimNorth" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.4, -15.48)
+rotation_degrees = Vector3(0, 0, 0)
+mesh = SubResource("Mesh_trim")
+surface_material_override/0 = SubResource("Material_trim")
+[node name="TrimSouth" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.4, 15.48)
+rotation_degrees = Vector3(0, 0, 0)
+mesh = SubResource("Mesh_trim")
+surface_material_override/0 = SubResource("Material_trim")
+[node name="TrimWest" type="MeshInstance3D" parent="."]
+position = Vector3(-15.48, 2.4, 0)
+rotation_degrees = Vector3(0, 90, 0)
+mesh = SubResource("Mesh_trim")
+surface_material_override/0 = SubResource("Material_trim")
+[node name="TrimEast" type="MeshInstance3D" parent="."]
+position = Vector3(15.48, 2.4, 0)
+rotation_degrees = Vector3(0, 90, 0)
+mesh = SubResource("Mesh_trim")
+surface_material_override/0 = SubResource("Material_trim")
+[node name="FloorRing" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.012, 0)
+mesh = SubResource("Mesh_ring")
+surface_material_override/0 = SubResource("Material_ring")
 [node name="Player" parent="." instance=ExtResource("1_player")]
 position = Vector3(0, 0, 8)
 [node name="TrainingDummy" parent="." instance=ExtResource("2_enemy")]
 position = Vector3(0, 0, -7)
+[node name="TrainingDummy2" parent="." instance=ExtResource("2_enemy")]
+position = Vector3(-8, 0, -4)
+[node name="TrainingDummy3" parent="." instance=ExtResource("2_enemy")]
+position = Vector3(8, 0, -11)
 [node name="HUD" parent="." instance=ExtResource("3_hud")]

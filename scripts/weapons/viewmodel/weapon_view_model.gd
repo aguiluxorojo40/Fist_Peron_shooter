@@ -8,6 +8,20 @@ extends Node3D
 @export var muzzle_flash: MuzzleFlash
 
 
+## Merge the body parts into one mesh per material (6 draw calls instead of 24).
+@export var bake_on_ready := true
+var baked_surfaces := 0
+
+
+func _ready() -> void:
+	if bake_on_ready and recoil_pivot != null:
+		var parts: Array[MeshInstance3D] = []
+		for child in recoil_pivot.get_children():
+			if child is MeshInstance3D:
+				parts.append(child)
+		baked_surfaces = MeshBaker.bake(parts, recoil_pivot, false).size()
+
+
 func get_meshes() -> Array[MeshInstance3D]:
 	var result: Array[MeshInstance3D] = []
 	for node in find_children("*", "MeshInstance3D", true, false):

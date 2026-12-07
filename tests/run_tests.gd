@@ -897,7 +897,7 @@ func _test_viewmodel_rig() -> void:
 	_expect(is_equal_approx(wcam.fov, rig.weapon_fov) and is_equal_approx(wcam.near, rig.weapon_near), "the weapon camera uses its own fov and near plane")
 	_expect(wcam.near < world_cam.near, "the weapon near plane is closer than the world near plane")
 	var model := rig.get_view_model()
-	_expect(model != null and model.get_meshes().size() >= 5, "the viewmodel has its meshes")
+	_expect(model != null and model.baked_surfaces >= 4 and model.get_meshes().size() == model.baked_surfaces, "the viewmodel body is merged into one mesh per material")
 	var depth := model.get_depth_range(wcam)
 	_expect(depth.x > wcam.near * 2.0 and depth.y < wcam.far, "the viewmodel stays between the near and far planes")
 	var feedback := player.get_node("Head/Camera3D/PulseRifle/Feedback") as WeaponFeedbackController
