@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # Runs the headless Godot test scene and fails on anything a plain exit code would miss.
 # Usage: tools/ci/run_tests.sh [minimum_assertions]
+# TEST_TIMEOUT (seconds, default 180) bounds the run: a script that fails to parse leaves the
+# test scene unloaded and Godot would otherwise idle until the CI job times out.
 set -uo pipefail
 
 GODOT_BIN="${GODOT_BIN:-godot}"
 MIN_ASSERTIONS="${1:-28}"
+TEST_TIMEOUT="${TEST_TIMEOUT:-180}"
 LOG_FILE="$(mktemp)"
 trap 'rm -f "$LOG_FILE"' EXIT
 
-"$GODOT_BIN" --headless --path . res://tests/test_runner.tscn 2>&1 | tee "$LOG_FILE"
+timeout "$TEST_TIMEOUT" "$GODOT_BIN" --headless --path . res://tests/test_runner.tscn 2>&1 | tee "$LOG_FILE"
 status=${PIPESTATUS[0]}
+if [ "$status" -eq 124 ]; then
+	echo "::error::Godot test run timed out after ${TEST_TIMEOUT}s (script parse error or hang)"
+	grep -E "SCRIPT ERROR|Parse Error|Compile Error" "$LOG_FILE" || true
+	exit 1
+fi
 
 if [ "$status" -ne 0 ]; then
 	echo "::error::Godot test run exited with status $status"
