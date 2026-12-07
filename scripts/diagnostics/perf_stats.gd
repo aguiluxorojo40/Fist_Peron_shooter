@@ -4,7 +4,7 @@ extends RefCounted
 
 var _samples: PackedFloat32Array = PackedFloat32Array()
 var capacity := 18000
-var spike_threshold_ms := 33.4
+var spike_threshold_ms := 33.3
 var _total_frames := 0
 var _spikes := 0
 var _total_duration_ms := 0.0
@@ -81,7 +81,8 @@ func summary() -> Dictionary:
 		"total_duration_sec": _total_duration_ms / 1000.0,
 		"avg_fps": average_fps(), "avg_ms": average_ms(),
 		"p50_ms": percentile_ms(50.0), "p95_ms": percentile_ms(95.0), "p99_ms": percentile_ms(99.0), "max_ms": max_ms(),
-		"spikes_over_%dms" % int(spike_threshold_ms): _spikes,
+		"spikes_over_33_3ms": _spikes,
+		"spikes_over_33_3ms_percent": 100.0 * float(_spikes) / float(_samples.size()) if not _samples.is_empty() else 0.0,
 	}
 
 

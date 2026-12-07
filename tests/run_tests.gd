@@ -1015,6 +1015,7 @@ func _test_perf_stats() -> void:
 		borderline.add_frame(33.4)
 	_expect(not borderline.meets_30fps_target(), "P95 above 33.3 ms cannot pass even when the average is close to 30 FPS")
 	_expect(stats.percentile_ms(99.0) == 16.0 and stats.spike_count() == 0, "no spikes in a steady run")
+	_expect(stats.summary().has("spikes_over_33_3ms_percent"), "spike telemetry reports a window-relative percentage at the exact 33.3 ms budget")
 	stats.add_frame(120.0)
 	_expect(stats.max_ms() == 120.0 and stats.spike_count() == 1, "one hitch is the max and counts as a spike")
 	_expect(stats.percentile_ms(95.0) == 16.0 and stats.percentile_ms(100.0) == 120.0, "percentiles use nearest rank")
