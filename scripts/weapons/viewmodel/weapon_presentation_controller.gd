@@ -26,6 +26,7 @@ var _model_rest := Transform3D.IDENTITY
 
 
 func _ready() -> void:
+	add_to_group("weapon_presentation")
 	_viewport.transparent_bg = true
 	_camera.fov = weapon_fov
 	_camera.near = weapon_near
@@ -43,6 +44,12 @@ func _ready() -> void:
 		if not feedback.is_node_ready():
 			await feedback.ready
 		feedback.bind_presentation(_model.recoil_pivot, _model.muzzle, _model.muzzle_flash, _world_muzzle_point)
+
+
+func set_max_render_width(width: int) -> void:
+	max_render_width = maxi(width, 320)
+	if is_inside_tree() and _viewport != null:
+		_update_render_size()
 
 
 func get_weapon_camera() -> Camera3D:

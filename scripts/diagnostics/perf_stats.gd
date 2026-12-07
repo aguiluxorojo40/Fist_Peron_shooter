@@ -66,6 +66,6 @@ func summary() -> Dictionary:
 	return {
 		"frames_total": _total_frames, "window": _samples.size(),
 		"avg_fps": average_fps(), "avg_ms": average_ms(),
-		"p95_ms": percentile_ms(95.0), "p99_ms": percentile_ms(99.0), "max_ms": max_ms(),
+		"p50_ms": percentile_ms(50.0), "p95_ms": percentile_ms(95.0), "p99_ms": percentile_ms(99.0), "max_ms": max_ms(),
 		"spikes_over_%dms" % int(spike_threshold_ms): _spikes,
 	}

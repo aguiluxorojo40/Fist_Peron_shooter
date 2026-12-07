@@ -4,7 +4,7 @@ Usage: python3 tools/assets/generate_textures.py   (needs Pillow + numpy-free pu
 import random
 from PIL import Image, ImageDraw, ImageFilter
 
-SIZE = 256
+SIZE = 512
 OUT = "assets/textures"
 
 
@@ -34,7 +34,7 @@ def tinted(base, noise, amount):
 
 
 def floor_tiles():
-    img = tinted((52, 60, 72), noise_layer(1, 2.0, 6.0), 0.35)
+    img = tinted((52, 60, 72), noise_layer(1, 3.0, 6.0), 0.35)
     d = ImageDraw.Draw(img)
     step = SIZE // 4
     for i in range(0, SIZE + 1, step):
@@ -44,7 +44,7 @@ def floor_tiles():
 
 
 def wall_panels():
-    img = tinted((78, 92, 110), noise_layer(2, 3.0, 5.0), 0.25)
+    img = tinted((78, 92, 110), noise_layer(2, 4.0, 5.0), 0.25)
     d = ImageDraw.Draw(img)
     step = SIZE // 2
     for i in range(0, SIZE + 1, step):
@@ -57,7 +57,7 @@ def wall_panels():
 
 
 def crate():
-    img = tinted((92, 74, 52), noise_layer(3, 1.5, 7.0), 0.4)
+    img = tinted((92, 74, 52), noise_layer(3, 2.5, 7.0), 0.4)
     d = ImageDraw.Draw(img)
     d.rectangle([6, 6, SIZE - 7, SIZE - 7], outline=(48, 36, 24), width=8)
     d.line([(6, 6), (SIZE - 7, SIZE - 7)], fill=(48, 36, 24), width=8)

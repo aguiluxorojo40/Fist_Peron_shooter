@@ -46,6 +46,7 @@ func _run() -> void:
 	_test_safe_area()
 	await _test_touch_look()
 	_test_perf_stats()
+	await _test_quality_profiles()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -1010,3 +1011,34 @@ func _test_perf_stats() -> void:
 	_expect(stats.sample_count() == 0 and stats.spike_count() == 0, "clear resets everything")
 	var snap: Dictionary = PerfMonitor.snapshot()
 	_expect(snap.has("avg_fps") and snap.has("static_memory_mb") and snap.has("object_count") and snap.has("physics_process_ms"), "the monitor snapshot exposes fps, memory, objects and physics time")
+
+
+func _test_quality_profiles() -> void:
+	for name in QualityProfile.ALL:
+		var p := QualityProfile.get_profile(name)
+		_expect(p.has("shadows") and p.has("scale_3d") and p.has("weapon_width") and p.has("shadow_atlas"), "profile %s defines every setting" % name)
+	_expect(float(QualityProfile.get_profile(&"low")["scale_3d"]) < float(QualityProfile.get_profile(&"medium")["scale_3d"]) and float(QualityProfile.get_profile(&"medium")["scale_3d"]) < float(QualityProfile.get_profile(&"high")["scale_3d"]) + 0.001, "render scale grows from low to high")
+	_expect(bool(QualityProfile.get_profile(&"low")["shadows"]) == false and bool(QualityProfile.get_profile(&"high")["shadows"]), "low disables shadows, high enables them")
+	_expect(QualityProfile.get_profile(&"nonsense") == QualityProfile.get_profile(&"medium"), "an unknown profile falls back to medium")
+	var sun := DirectionalLight3D.new()
+	sun.add_to_group("sun")
+	get_tree().root.add_child(sun)
+	var saved_scale := get_tree().root.scaling_3d_scale
+	QualityProfile.apply(get_tree(), &"low")
+	_expect(not sun.shadow_enabled and is_equal_approx(get_tree().root.scaling_3d_scale, 0.67), "applying low turns shadows off and scales the 3D render")
+	QualityProfile.apply(get_tree(), &"medium")
+	_expect(sun.shadow_enabled and sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS and is_equal_approx(sun.directional_shadow_max_distance, 28.0), "applying medium uses 2 shadow splits and a 28 m range")
+	QualityProfile.apply(get_tree(), &"high")
+	_expect(sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS and is_equal_approx(get_tree().root.scaling_3d_scale, 1.0), "applying high restores 4 splits and full resolution")
+	var rig := (load("res://scenes/weapons/viewmodel_rig.tscn") as PackedScene).instantiate() as WeaponPresentationController
+	get_tree().root.add_child(rig)
+	QualityProfile.apply(get_tree(), &"low")
+	_expect(rig.max_render_width == 960, "the weapon render width follows the profile")
+	rig.queue_free()
+	sun.queue_free()
+	QualityProfile.apply(get_tree(), &"high")
+	get_tree().root.scaling_3d_scale = saved_scale
+	var original := GameSettings.quality
+	GameSettings.quality = &"bogus"
+	_expect(GameSettings.quality == QualityProfile.MEDIUM, "an invalid quality setting is replaced by medium")
+	GameSettings.quality = original
