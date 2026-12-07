@@ -1,20 +1,7 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=3 format=3]
 [ext_resource type="Script" path="res://scripts/weapons/hitscan_weapon.gd" id="1_weapon"]
 [ext_resource type="Script" path="res://scripts/weapons/feedback/weapon_feedback_controller.gd" id="2_feedback"]
-[ext_resource type="Script" path="res://scripts/weapons/feedback/muzzle_flash.gd" id="3_flash"]
-[sub_resource type="BoxMesh" id="BoxMesh_weapon"]
-size = Vector3(0.16, 0.13, 0.48)
 [node name="PulseRifle" type="Node3D"]
 script = ExtResource("1_weapon")
-[node name="Body" type="MeshInstance3D" parent="."]
-position = Vector3(0.16, -0.13, -0.28)
-mesh = SubResource("BoxMesh_weapon")
-[node name="Muzzle" type="Marker3D" parent="Body"]
-position = Vector3(0, 0, -0.26)
-[node name="MuzzleFlash" type="Node3D" parent="Body/Muzzle"]
-script = ExtResource("3_flash")
-[node name="Feedback" type="Node" parent="." node_paths=PackedStringArray("pivot", "muzzle", "muzzle_flash")]
+[node name="Feedback" type="Node" parent="."]
 script = ExtResource("2_feedback")
-pivot = NodePath("../Body")
-muzzle = NodePath("../Body/Muzzle")
-muzzle_flash = NodePath("../Body/Muzzle/MuzzleFlash")

@@ -698,7 +698,7 @@ func _left_edge_tilt(cam: Camera3D) -> Dictionary:
 
 
 func _hide_weapon(p: PlayerController) -> void:
-	(p.get_node("Head/Camera3D/PulseRifle") as Node3D).visible = false
+	(p.get_node("ViewModelRig") as CanvasLayer).visible = false
 
 
 # --------------------------------------------------------------------------------------------------
@@ -886,55 +886,79 @@ func _v08_viewmodel() -> void:
 	_new_set(Color(0.05, 0.05, 0.08))
 	var p := _spawn_player()
 	await _physics_frames(6)
-	var cam := _player_camera(p)
-	var body := p.get_node("Head/Camera3D/PulseRifle/Body") as MeshInstance3D
+	var rig := p.get_node("ViewModelRig") as WeaponPresentationController
+	var model := rig.get_view_model()
+	var wcam := rig.get_weapon_camera()
 	var magenta := Color(1, 0, 1)
-	body.material_override = AuditProps.unlit(magenta)
-	var details := {}
-	var aabb := body.mesh.get_aabb()
-	var corners: Array[Vector3] = []
-	for ix in 2:
-		for iy in 2:
-			for iz in 2:
-				corners.append(body.global_transform * (aabb.position + aabb.size * Vector3(ix, iy, iz)))
-	var inverse := cam.global_transform.affine_inverse()
-	var min_depth := 1.0e9
-	var max_depth := -1.0e9
-	for c in corners:
-		var depth := -(inverse * c).z
-		min_depth = minf(min_depth, depth)
-		max_depth = maxf(max_depth, depth)
-	var clipped := min_depth < cam.near
-	var area_pct := {}
-	var original_fov := cam.fov
-	for fov in [original_fov, 60.0, 50.0]:
-		cam.fov = fov
-		var img := await _grab()
+	model.set_debug_material(AuditProps.unlit(magenta))
+	var depth := model.get_depth_range(wcam)
+	var details := {
+		"weapon_camera_fov_deg": wcam.fov, "weapon_camera_near_m": wcam.near,
+		"weapon_nearest_point_depth_m": depth.x, "weapon_farthest_point_depth_m": depth.y,
+		"near_plane_clearance_m": depth.x - wcam.near,
+		"weapon_clipped_by_near_plane": depth.x < wcam.near * 1.5,
+		"world_camera_fov_deg": _player_camera(p).fov,
+	}
+	var failures := PackedStringArray()
+	var warnings := PackedStringArray()
+	if depth.x < wcam.near * 1.5:
+		failures.append("el arma toca el plano near (%.3f m, near %.3f m)" % [depth.x, wcam.near])
+	var sizes: Array[Vector2i] = [Vector2i(_size.x, _size.y), Vector2i(int(round(float(_size.y) * 16.0 / 9.0)) & ~1, _size.y), Vector2i(int(round(float(_size.y) * 20.0 / 9.0)) & ~1, _size.y)]
+	var names: Array[String] = ["native", "16_9", "20_9"]
+	var original := Vector2i(_size)
+	for i in sizes.size():
+		if i > 0 and sizes[i] == sizes[0]:
+			continue
+		_viewport.size = sizes[i]
+		_size = sizes[i]
+		await get_tree().process_frame
+		var img := await _grab(4)
 		var f := ImageProbe.find_color(img, magenta, 0.25, Rect2i(), 2)
-		var pct := 0.0
-		var bb := Rect2i()
-		if bool(f["found"]):
-			pct = 100.0 * float(f["count"]) / float(_size.x * _size.y)
-			bb = f["bbox"]
-		area_pct[int(fov)] = pct
-		details["weapon_screen_area_percent_at_vfov_%d" % int(fov)] = pct
-		details["weapon_bbox_at_vfov_%d" % int(fov)] = str(bb)
-		_keep("V08_weapon_vfov_%d" % int(fov), img)
-	cam.fov = original_fov
-	details["camera_near_plane_m"] = cam.near
-	details["weapon_nearest_point_depth_m"] = min_depth
-	details["weapon_farthest_point_depth_m"] = max_depth
-	details["weapon_clipped_by_camera_near_plane"] = clipped
-	details["weapon_is_box_mesh"] = body.mesh is BoxMesh
-	details["has_arms_or_hands_model"] = false
-	var current_pct: float = float(area_pct[int(original_fov)])
+		var key := "aspect_%s" % names[i]
+		var screen_area := float(_size.x * _size.y)
+		if not bool(f["found"]):
+			failures.append("%s: el arma no aparece en la imagen compuesta" % key)
+			continue
+		var bb: Rect2i = f["bbox"]
+		var pct := 100.0 * float(f["count"]) / screen_area
+		var predicted := model.get_screen_bounds(wcam)
+		details["%s_size" % key] = "%dx%d" % [_size.x, _size.y]
+		details["%s_weapon_area_percent" % key] = pct
+		details["%s_weapon_bbox" % key] = str(bb)
+		details["%s_weapon_center_x_fraction" % key] = (float(bb.position.x) + float(bb.size.x) * 0.5) / float(_size.x)
+		details["%s_predicted_vs_measured_bbox_error_px" % key] = maxf(absf(predicted.intersection(Rect2(Vector2.ZERO, Vector2(_size))).position.x - float(bb.position.x)), absf(predicted.intersection(Rect2(Vector2.ZERO, Vector2(_size))).end.y - float(bb.end.y)))
+		details["%s_touches_screen_edge" % key] = bb.position.x <= 1 or bb.position.y <= 1 or bb.end.x >= _size.x - 1 or bb.end.y >= _size.y - 1
+		if pct < 1.0 or pct > 9.0:
+			warnings.append("%s: el arma ocupa %.1f%% de la pantalla (esperado 1-9 %%)" % [key, pct])
+		# overlap with the touch controls: magenta pixels inside any control circle
+		var overlapped := PackedStringArray()
+		for circle in MobileControls.get_control_circles(Vector2(_size)):
+			var c: Vector2 = circle["center"]
+			var r: float = circle["radius"]
+			var hit := ImageProbe.find_color(img, magenta, 0.25, Rect2i(int(c.x - r), int(c.y - r), int(r * 2.0), int(r * 2.0)), 2)
+			if int(hit["count"]) > 40:
+				overlapped.append(String(circle["name"]))
+		details["%s_overlapped_controls" % key] = ", ".join(overlapped) if not overlapped.is_empty() else "none"
+		if not overlapped.is_empty():
+			warnings.append("%s: el arma queda bajo los controles %s" % [key, ", ".join(overlapped)])
+		if names[i] == "20_9" or (i == 0 and sizes.size() == 1):
+			_keep("V08_weapon_composed_%s" % names[i], img)
+		elif names[i] == "16_9":
+			_keep("V08_weapon_composed_16_9", img)
+	_viewport.size = original
+	_size = original
+	await get_tree().process_frame
+	model.clear_debug_material()
+	var normal := await _grab(4)
+	_keep("V08_weapon_real_materials", normal)
 	var verdict := AuditReport.PASS
-	var note := "El arma comparte la camara del mundo (FOV %.0f). Se mide cuanto ocupa y cuanto se deforma." % original_fov
-	if current_pct > 5.0 or clipped:
+	var note := "Camara de arma independiente (FOV %.0f, near %.3f): el arma queda a %.2f m del ojo como minimo, sin tocar el plano near, completa en pantalla y sin solapar los controles." % [wcam.fov, wcam.near, depth.x]
+	if not failures.is_empty():
+		verdict = AuditReport.FAIL
+		note = "Fallos: %s." % "; ".join(failures)
+	elif not warnings.is_empty():
 		verdict = AuditReport.WARN
-		note = "El arma (una caja) ocupa %.1f%% de la pantalla con FOV %.0f%s. Es diseno de camara (el viewmodel comparte FOV con el mundo) y de contenido (caja sin modelo de brazos), no un fallo del renderer." % [
-			current_pct, original_fov,
-			(" y su punto mas cercano esta a %.3f m del ojo, DENTRO del plano near de la camara (%.3f m): la caja queda recortada" % [min_depth, cam.near]) if clipped else ""]
+		note = "Avisos: %s." % "; ".join(warnings)
 	report.add_result("V08", "Viewmodel (arma) y deformacion de perspectiva", "camera", verdict, details, note)
 
 

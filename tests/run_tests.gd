@@ -41,6 +41,7 @@ func _run() -> void:
 	_test_image_probe()
 	_test_audit_report()
 	await _test_weapon_feedback()
+	await _test_viewmodel_rig()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -872,3 +873,29 @@ func _test_weapon_feedback() -> void:
 	player.free()
 	dummy.free()
 	wall.free()
+
+
+func _test_viewmodel_rig() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.set_physics_process(false)
+	await get_tree().process_frame
+	var rig := player.get_node_or_null("ViewModelRig") as WeaponPresentationController
+	_expect(rig != null, "the player owns a weapon presentation rig")
+	if rig == null:
+		player.queue_free()
+		return
+	var wcam := rig.get_weapon_camera()
+	var world_cam := player.get_node("Head/Camera3D") as Camera3D
+	_expect(wcam != null and wcam != world_cam, "the weapon camera is independent from the world camera")
+	_expect(is_equal_approx(wcam.fov, rig.weapon_fov) and is_equal_approx(wcam.near, rig.weapon_near), "the weapon camera uses its own fov and near plane")
+	_expect(wcam.near < world_cam.near, "the weapon near plane is closer than the world near plane")
+	var model := rig.get_view_model()
+	_expect(model != null and model.get_meshes().size() >= 5, "the viewmodel has its meshes")
+	var depth := model.get_depth_range(wcam)
+	_expect(depth.x > wcam.near * 2.0 and depth.y < wcam.far, "the viewmodel stays between the near and far planes")
+	var feedback := player.get_node("Head/Camera3D/PulseRifle/Feedback") as WeaponFeedbackController
+	_expect(feedback.flash == model.muzzle_flash and feedback.recoil.target == model.recoil_pivot, "feedback is bound to the viewmodel muzzle and pivot")
+	var circles := MobileControls.get_control_circles(Vector2(1280, 720))
+	_expect(circles.size() >= 5, "the touch layout exposes its control circles")
+	player.queue_free()

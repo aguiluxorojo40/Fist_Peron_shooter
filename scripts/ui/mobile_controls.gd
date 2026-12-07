@@ -6,8 +6,8 @@ const JOYSTICK_RADIUS := 76.0
 const BUTTON_RADIUS := 43.0
 const ACTION_BUTTONS := {
 	"fire": {"label": "FIRE", "position": Vector2(0.86, 0.76)},
-	"jump": {"label": "JUMP", "position": Vector2(0.70, 0.59)},
-	"sprint": {"label": "RUN", "position": Vector2(0.58, 0.82)},
+	"jump": {"label": "JUMP", "position": Vector2(0.73, 0.60)},
+	"sprint": {"label": "RUN", "position": Vector2(0.33, 0.87)},
 	"reload": {"label": "RELOAD", "position": Vector2(0.88, 0.48)}
 }
 const MOVEMENT_ACTIONS := ["move_left", "move_right", "move_forward", "move_back"]
@@ -158,6 +158,16 @@ func _apply_movement_actions() -> void:
 		Input.action_press("move_forward", absf(_joystick_vector.y))
 	elif _joystick_vector.y > 0.12:
 		Input.action_press("move_back", _joystick_vector.y)
+
+
+## Circles (centre, radius) occupied by the joystick and the buttons for a viewport of `size`. Pure geometry, used by
+## the draw code and by layout/overlap tests (the ViewModel must not sit under a control).
+static func get_control_circles(size: Vector2) -> Array[Dictionary]:
+	var circles: Array[Dictionary] = [{"name": "joystick", "center": Vector2(size.x * 0.17, size.y * 0.79), "radius": JOYSTICK_RADIUS}]
+	for action in ACTION_BUTTONS:
+		var normalized: Vector2 = ACTION_BUTTONS[action]["position"]
+		circles.append({"name": action, "center": Vector2(size.x * normalized.x, size.y * normalized.y), "radius": BUTTON_RADIUS})
+	return circles
 
 
 func _button_center(action: String, viewport_size: Vector2) -> Vector2:

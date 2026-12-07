@@ -1,0 +1,103 @@
+[gd_scene load_steps=24 format=3]
+[ext_resource type="Script" path="res://scripts/weapons/viewmodel/weapon_presentation_controller.gd" id="1_rig"]
+[ext_resource type="Script" path="res://scripts/weapons/viewmodel/weapon_view_model.gd" id="2_model"]
+[ext_resource type="Script" path="res://scripts/weapons/feedback/muzzle_flash.gd" id="3_flash"]
+[sub_resource type="Environment" id="Env_weapon"]
+background_mode = 0
+ambient_light_source = 2
+ambient_light_color = Color(0.62, 0.68, 0.8, 1)
+ambient_light_energy = 0.8
+[sub_resource type="StandardMaterial3D" id="Mat_metal"]
+albedo_color = Color(0.36, 0.39, 0.45, 1)
+metallic = 0.35
+roughness = 0.45
+[sub_resource type="StandardMaterial3D" id="Mat_polymer"]
+albedo_color = Color(0.17, 0.18, 0.22, 1)
+roughness = 0.8
+[sub_resource type="StandardMaterial3D" id="Mat_accent"]
+albedo_color = Color(0.9, 0.42, 0.08, 1)
+roughness = 0.6
+[sub_resource type="BoxMesh" id="Mesh_receiver"]
+size = Vector3(0.07, 0.085, 0.3)
+[sub_resource type="BoxMesh" id="Mesh_handguard"]
+size = Vector3(0.056, 0.06, 0.15)
+[sub_resource type="CylinderMesh" id="Mesh_barrel"]
+top_radius = 0.0125
+bottom_radius = 0.0125
+height = 0.2
+radial_segments = 12
+rings = 1
+[sub_resource type="BoxMesh" id="Mesh_grip"]
+size = Vector3(0.042, 0.1, 0.05)
+[sub_resource type="BoxMesh" id="Mesh_mag"]
+size = Vector3(0.038, 0.11, 0.06)
+[sub_resource type="BoxMesh" id="Mesh_sight"]
+size = Vector3(0.018, 0.025, 0.07)
+[sub_resource type="BoxMesh" id="Mesh_stripe"]
+size = Vector3(0.072, 0.012, 0.05)
+[node name="ViewModelRig" type="CanvasLayer"]
+layer = 0
+script = ExtResource("1_rig")
+weapon_feedback_path = NodePath("../Head/Camera3D/PulseRifle/Feedback")
+[node name="SubViewport" type="SubViewport" parent="."]
+own_world_3d = true
+transparent_bg = true
+handle_input_locally = false
+gui_disable_input = true
+size = Vector2i(1280, 720)
+render_target_update_mode = 4
+[node name="WeaponCamera" type="Camera3D" parent="SubViewport"]
+environment = SubResource("Env_weapon")
+current = true
+fov = 50.0
+near = 0.02
+far = 4.0
+[node name="Light" type="DirectionalLight3D" parent="SubViewport"]
+transform = Transform3D(0.866, 0.25, -0.433, 0, 0.866, 0.5, 0.5, -0.433, 0.75, 0, 0, 0)
+light_energy = 1.1
+[node name="ViewModel" type="Node3D" parent="SubViewport" node_paths=PackedStringArray("recoil_pivot", "muzzle", "muzzle_flash")]
+script = ExtResource("2_model")
+recoil_pivot = NodePath("RecoilPivot")
+muzzle = NodePath("RecoilPivot/Muzzle")
+muzzle_flash = NodePath("RecoilPivot/Muzzle/MuzzleFlash")
+[node name="RecoilPivot" type="Node3D" parent="SubViewport/ViewModel"]
+[node name="Receiver" type="MeshInstance3D" parent="SubViewport/ViewModel/RecoilPivot"]
+mesh = SubResource("Mesh_receiver")
+surface_material_override/0 = SubResource("Mat_metal")
+[node name="Handguard" type="MeshInstance3D" parent="SubViewport/ViewModel/RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.005, -0.22)
+mesh = SubResource("Mesh_handguard")
+surface_material_override/0 = SubResource("Mat_polymer")
+[node name="Barrel" type="MeshInstance3D" parent="SubViewport/ViewModel/RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.01, -0.4)
+mesh = SubResource("Mesh_barrel")
+surface_material_override/0 = SubResource("Mat_metal")
+[node name="Grip" type="MeshInstance3D" parent="SubViewport/ViewModel/RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.966, 0.259, 0, -0.259, 0.966, 0, -0.085, 0.1)
+mesh = SubResource("Mesh_grip")
+surface_material_override/0 = SubResource("Mat_polymer")
+[node name="Magazine" type="MeshInstance3D" parent="SubViewport/ViewModel/RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.095, -0.03)
+mesh = SubResource("Mesh_mag")
+surface_material_override/0 = SubResource("Mat_polymer")
+[node name="Sight" type="MeshInstance3D" parent="SubViewport/ViewModel/RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.055, -0.03)
+mesh = SubResource("Mesh_sight")
+surface_material_override/0 = SubResource("Mat_metal")
+[node name="Stripe" type="MeshInstance3D" parent="SubViewport/ViewModel/RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, -0.11)
+mesh = SubResource("Mesh_stripe")
+surface_material_override/0 = SubResource("Mat_accent")
+[node name="Muzzle" type="Marker3D" parent="SubViewport/ViewModel/RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.01, -0.51)
+[node name="MuzzleFlash" type="Node3D" parent="SubViewport/ViewModel/RecoilPivot/Muzzle"]
+script = ExtResource("3_flash")
+[node name="View" type="TextureRect" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
