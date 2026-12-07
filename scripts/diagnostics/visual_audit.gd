@@ -925,6 +925,8 @@ func _v08_viewmodel() -> void:
 		var bb: Rect2i = f["bbox"]
 		var pct := 100.0 * float(f["count"]) / screen_area
 		var predicted := model.get_screen_bounds(wcam)
+		var to_composite := Vector2(_size) / Vector2(wcam.get_viewport().size)  # the weapon target may be smaller than the screen
+		predicted = Rect2(predicted.position * to_composite, predicted.size * to_composite)
 		details["%s_size" % key] = "%dx%d" % [_size.x, _size.y]
 		details["%s_weapon_area_percent" % key] = pct
 		details["%s_weapon_bbox" % key] = str(bb)

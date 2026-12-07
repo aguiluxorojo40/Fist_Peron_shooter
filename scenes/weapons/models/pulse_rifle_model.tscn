@@ -1,0 +1,205 @@
+[gd_scene load_steps=33 format=3]
+[ext_resource type="Script" path="res://scripts/weapons/viewmodel/weapon_view_model.gd" id="1_model"]
+[ext_resource type="Script" path="res://scripts/weapons/feedback/muzzle_flash.gd" id="2_flash"]
+[sub_resource type="StandardMaterial3D" id="M_gunmetal"]
+albedo_color = Color(0.46, 0.50, 0.57, 1)
+metallic = 0.3
+roughness = 0.42
+[sub_resource type="StandardMaterial3D" id="M_dark"]
+albedo_color = Color(0.13, 0.145, 0.17, 1)
+metallic = 0.25
+roughness = 0.55
+[sub_resource type="StandardMaterial3D" id="M_polymer"]
+albedo_color = Color(0.18, 0.19, 0.22, 1)
+roughness = 0.85
+[sub_resource type="StandardMaterial3D" id="M_rail"]
+albedo_color = Color(0.25, 0.27, 0.31, 1)
+metallic = 0.3
+roughness = 0.5
+[sub_resource type="StandardMaterial3D" id="M_cyan"]
+albedo_color = Color(0.1, 0.55, 0.65, 1)
+roughness = 0.4
+emission_enabled = true
+emission = Color(0.1, 0.9, 1.0, 1)
+emission_energy_multiplier = 1.8
+[sub_resource type="StandardMaterial3D" id="M_orange"]
+albedo_color = Color(0.9, 0.42, 0.08, 1)
+roughness = 0.6
+[sub_resource type="BoxMesh" id="S_ReceiverLower"]
+size = Vector3(0.064, 0.052, 0.31)
+[sub_resource type="BoxMesh" id="S_ReceiverUpper"]
+size = Vector3(0.058, 0.032, 0.31)
+[sub_resource type="BoxMesh" id="S_TopRail"]
+size = Vector3(0.022, 0.008, 0.29)
+[sub_resource type="BoxMesh" id="S_Handguard"]
+size = Vector3(0.06, 0.058, 0.16)
+[sub_resource type="BoxMesh" id="S_HandguardCap"]
+size = Vector3(0.052, 0.05, 0.016)
+[sub_resource type="BoxMesh" id="S_StripL"]
+size = Vector3(0.003, 0.014, 0.115)
+[sub_resource type="BoxMesh" id="S_StripR"]
+size = Vector3(0.003, 0.014, 0.115)
+[sub_resource type="BoxMesh" id="S_CellL"]
+size = Vector3(0.003, 0.02, 0.07)
+[sub_resource type="BoxMesh" id="S_CellR"]
+size = Vector3(0.003, 0.02, 0.07)
+[sub_resource type="CylinderMesh" id="S_Barrel"]
+top_radius = 0.011
+bottom_radius = 0.011
+height = 0.19
+radial_segments = 14
+rings = 1
+[sub_resource type="CylinderMesh" id="S_GasBlock"]
+top_radius = 0.017
+bottom_radius = 0.017
+height = 0.05
+radial_segments = 14
+rings = 1
+[sub_resource type="CylinderMesh" id="S_Coil1"]
+top_radius = 0.0145
+bottom_radius = 0.0145
+height = 0.007
+radial_segments = 14
+rings = 1
+[sub_resource type="CylinderMesh" id="S_Coil2"]
+top_radius = 0.0145
+bottom_radius = 0.0145
+height = 0.007
+radial_segments = 14
+rings = 1
+[sub_resource type="CylinderMesh" id="S_Coil3"]
+top_radius = 0.0145
+bottom_radius = 0.0145
+height = 0.007
+radial_segments = 14
+rings = 1
+[sub_resource type="CylinderMesh" id="S_MuzzleBrake"]
+top_radius = 0.0185
+bottom_radius = 0.0185
+height = 0.045
+radial_segments = 14
+rings = 1
+[sub_resource type="BoxMesh" id="S_FrontSight"]
+size = Vector3(0.004, 0.026, 0.008)
+[sub_resource type="BoxMesh" id="S_RearSight"]
+size = Vector3(0.024, 0.022, 0.012)
+[sub_resource type="BoxMesh" id="S_Grip"]
+size = Vector3(0.038, 0.105, 0.05)
+[sub_resource type="BoxMesh" id="S_GripCap"]
+size = Vector3(0.04, 0.008, 0.052)
+[sub_resource type="BoxMesh" id="S_TriggerGuard"]
+size = Vector3(0.008, 0.008, 0.08)
+[sub_resource type="BoxMesh" id="S_Trigger"]
+size = Vector3(0.006, 0.02, 0.008)
+[sub_resource type="BoxMesh" id="S_Magazine"]
+size = Vector3(0.036, 0.092, 0.058)
+[sub_resource type="BoxMesh" id="S_MagBase"]
+size = Vector3(0.04, 0.008, 0.064)
+[sub_resource type="BoxMesh" id="S_BoltHandle"]
+size = Vector3(0.018, 0.01, 0.014)
+[node name="ViewModel" type="Node3D" node_paths=PackedStringArray("recoil_pivot", "muzzle", "muzzle_flash")]
+script = ExtResource("1_model")
+recoil_pivot = NodePath("RecoilPivot")
+muzzle = NodePath("RecoilPivot/Muzzle")
+muzzle_flash = NodePath("RecoilPivot/Muzzle/MuzzleFlash")
+[node name="RecoilPivot" type="Node3D" parent="."]
+[node name="ReceiverLower" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.012, 0)
+mesh = SubResource("S_ReceiverLower")
+surface_material_override/0 = SubResource("M_gunmetal")
+[node name="ReceiverUpper" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.026, -0.01)
+mesh = SubResource("S_ReceiverUpper")
+surface_material_override/0 = SubResource("M_rail")
+[node name="TopRail" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.046, -0.01)
+mesh = SubResource("S_TopRail")
+surface_material_override/0 = SubResource("M_dark")
+[node name="Handguard" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.006, -0.225)
+mesh = SubResource("S_Handguard")
+surface_material_override/0 = SubResource("M_polymer")
+[node name="HandguardCap" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.006, -0.31)
+mesh = SubResource("S_HandguardCap")
+surface_material_override/0 = SubResource("M_dark")
+[node name="StripL" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0312, -0.004, -0.225)
+mesh = SubResource("S_StripL")
+surface_material_override/0 = SubResource("M_cyan")
+[node name="StripR" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0312, -0.004, -0.225)
+mesh = SubResource("S_StripR")
+surface_material_override/0 = SubResource("M_cyan")
+[node name="CellL" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.0332, 0.006, 0.04)
+mesh = SubResource("S_CellL")
+surface_material_override/0 = SubResource("M_cyan")
+[node name="CellR" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.0332, 0.006, 0.04)
+mesh = SubResource("S_CellR")
+surface_material_override/0 = SubResource("M_cyan")
+[node name="Barrel" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.004, -0.4)
+mesh = SubResource("S_Barrel")
+surface_material_override/0 = SubResource("M_dark")
+[node name="GasBlock" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.004, -0.335)
+mesh = SubResource("S_GasBlock")
+surface_material_override/0 = SubResource("M_gunmetal")
+[node name="Coil1" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.004, -0.375)
+mesh = SubResource("S_Coil1")
+surface_material_override/0 = SubResource("M_cyan")
+[node name="Coil2" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.004, -0.4)
+mesh = SubResource("S_Coil2")
+surface_material_override/0 = SubResource("M_cyan")
+[node name="Coil3" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.004, -0.425)
+mesh = SubResource("S_Coil3")
+surface_material_override/0 = SubResource("M_cyan")
+[node name="MuzzleBrake" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0.004, -0.488)
+mesh = SubResource("S_MuzzleBrake")
+surface_material_override/0 = SubResource("M_gunmetal")
+[node name="FrontSight" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.04, -0.3)
+mesh = SubResource("S_FrontSight")
+surface_material_override/0 = SubResource("M_dark")
+[node name="RearSight" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.058, 0.115)
+mesh = SubResource("S_RearSight")
+surface_material_override/0 = SubResource("M_dark")
+[node name="Grip" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.96593, 0.25882, 0, -0.25882, 0.96593, 0, -0.082, 0.1)
+mesh = SubResource("S_Grip")
+surface_material_override/0 = SubResource("M_polymer")
+[node name="GripCap" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.96593, 0.25882, 0, -0.25882, 0.96593, 0, -0.136, 0.115)
+mesh = SubResource("S_GripCap")
+surface_material_override/0 = SubResource("M_dark")
+[node name="TriggerGuard" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.044, 0.045)
+mesh = SubResource("S_TriggerGuard")
+surface_material_override/0 = SubResource("M_dark")
+[node name="Trigger" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.98481, 0.17365, 0, -0.17365, 0.98481, 0, -0.034, 0.05)
+mesh = SubResource("S_Trigger")
+surface_material_override/0 = SubResource("M_orange")
+[node name="Magazine" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.99027, -0.13917, 0, 0.13917, 0.99027, 0, -0.088, -0.045)
+mesh = SubResource("S_Magazine")
+surface_material_override/0 = SubResource("M_polymer")
+[node name="MagBase" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 0.99027, -0.13917, 0, 0.13917, 0.99027, 0, -0.14, -0.06)
+mesh = SubResource("S_MagBase")
+surface_material_override/0 = SubResource("M_gunmetal")
+[node name="BoltHandle" type="MeshInstance3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.036, 0.024, 0)
+mesh = SubResource("S_BoltHandle")
+surface_material_override/0 = SubResource("M_orange")
+[node name="Muzzle" type="Marker3D" parent="RecoilPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.004, -0.515)
+[node name="MuzzleFlash" type="Node3D" parent="RecoilPivot/Muzzle"]
+script = ExtResource("2_flash")

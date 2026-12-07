@@ -4,12 +4,13 @@ extends CanvasLayer
 ## a layer *under* the HUD and touch controls. The world camera is never touched, so the weapon has its own FOV, near
 ## plane, position and scale, cannot be clipped by world geometry and cannot clip the world.
 
-@export var weapon_fov := 50.0
+@export var weapon_fov := 42.0
 @export var weapon_near := 0.02
 @export var weapon_far := 4.0
-@export var rest_position := Vector3(0.10, -0.085, -0.5)
-@export var model_scale := 0.8
-@export var rest_yaw_degrees := 5.0          # barrel converges towards the crosshair
+@export var rest_position := Vector3(0.13, -0.085, -0.52)
+@export var model_scale := 0.7
+@export var rest_pitch_degrees := -3.0
+@export var rest_yaw_degrees := 9.0          # barrel converges towards the crosshair
 @export var max_render_width := 1280         # cap the weapon render target on high-res phones
 @export var bob_amplitude := 0.006
 @export var bob_frequency := 1.7
@@ -32,7 +33,7 @@ func _ready() -> void:
 	_camera.near = weapon_near
 	_camera.far = weapon_far
 	_model.position = rest_position
-	_model.rotation_degrees = Vector3(0.0, rest_yaw_degrees, 0.0)
+	_model.rotation_degrees = Vector3(rest_pitch_degrees, rest_yaw_degrees, 0.0)
 	_model.scale = Vector3.ONE * model_scale
 	_model_rest = _model.transform
 	_texture_rect.texture = _viewport.get_texture()

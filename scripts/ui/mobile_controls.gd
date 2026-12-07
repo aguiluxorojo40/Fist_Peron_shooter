@@ -6,9 +6,9 @@ const JOYSTICK_RADIUS := 76.0
 const BUTTON_RADIUS := 43.0
 const ACTION_BUTTONS := {
 	"fire": {"label": "FIRE", "position": Vector2(0.86, 0.76)},
-	"jump": {"label": "JUMP", "position": Vector2(0.78, 0.60)},
+	"jump": {"label": "JUMP", "position": Vector2(0.78, 0.50)},
 	"sprint": {"label": "RUN", "position": Vector2(0.33, 0.87)},
-	"reload": {"label": "RELOAD", "position": Vector2(0.88, 0.48)}
+	"reload": {"label": "RELOAD", "position": Vector2(0.90, 0.33)}
 }
 const MOVEMENT_ACTIONS := ["move_left", "move_right", "move_forward", "move_back"]
 
