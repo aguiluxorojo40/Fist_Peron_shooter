@@ -11,3 +11,4 @@ folder and remain in [`docs/architecture/`](../architecture/); they are not move
 | [0015](ADR-0015-viewport-aspect.md) | Expanded viewport and display safe area |
 | [0016](ADR-0016-touch-look.md) | Resolution-independent touch look |
 | [0017](ADR-0017-materials-content.md) | Arena materials and content; P50 pistol evaluated, not committed (licence) |
+| [0018](ADR-0018-performance-telemetry.md) | Always-on performance telemetry independent of the audit |

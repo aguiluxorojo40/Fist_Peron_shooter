@@ -10,7 +10,7 @@ extends CanvasLayer
 @export var rest_position := Vector3(0.10, -0.085, -0.5)
 @export var model_scale := 0.8
 @export var rest_yaw_degrees := 5.0          # barrel converges towards the crosshair
-@export var max_render_width := 1920         # cap the weapon render target on high-res phones
+@export var max_render_width := 1280         # cap the weapon render target on high-res phones
 @export var bob_amplitude := 0.006
 @export var bob_frequency := 1.7
 @export var weapon_feedback_path: NodePath

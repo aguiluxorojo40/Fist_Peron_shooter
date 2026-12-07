@@ -45,6 +45,7 @@ func _run() -> void:
 	await _test_fov_settings()
 	_test_safe_area()
 	await _test_touch_look()
+	_test_perf_stats()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -988,3 +989,24 @@ func _test_touch_look() -> void:
 	_expect(controls.get_active_touch_count() == 0, "a finger leaving the screen is released")
 	controls.free()
 	player.free()
+
+
+func _test_perf_stats() -> void:
+	var stats := PerfStats.new()
+	_expect(stats.average_ms() == 0.0 and stats.percentile_ms(95.0) == 0.0, "empty stats are zero, not NaN")
+	for i in 100:
+		stats.add_frame(16.0)
+	_expect(is_equal_approx(stats.average_ms(), 16.0) and absf(stats.average_fps() - 62.5) < 0.01, "steady 16 ms is 62.5 fps")
+	_expect(stats.percentile_ms(99.0) == 16.0 and stats.spike_count() == 0, "no spikes in a steady run")
+	stats.add_frame(120.0)
+	_expect(stats.max_ms() == 120.0 and stats.spike_count() == 1, "one hitch is the max and counts as a spike")
+	_expect(stats.percentile_ms(95.0) == 16.0 and stats.percentile_ms(100.0) == 120.0, "percentiles use nearest rank")
+	stats.add_frame(-5.0)
+	_expect(stats.sample_count() == 101, "negative samples are ignored")
+	stats.capacity = 50
+	stats.add_frame(10.0)
+	_expect(stats.sample_count() == 50, "the window is capped")
+	stats.clear()
+	_expect(stats.sample_count() == 0 and stats.spike_count() == 0, "clear resets everything")
+	var snap: Dictionary = PerfMonitor.snapshot()
+	_expect(snap.has("avg_fps") and snap.has("static_memory_mb") and snap.has("object_count") and snap.has("physics_process_ms"), "the monitor snapshot exposes fps, memory, objects and physics time")

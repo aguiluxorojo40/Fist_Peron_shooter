@@ -14,6 +14,7 @@ SceneManager="*res://scripts/core/scene_manager.gd"
 SaveManager="*res://scripts/core/save_manager.gd"
 AppLifecycle="*res://scripts/core/app_lifecycle.gd"
 GameSettings="*res://scripts/core/game_settings.gd"
+PerfMonitor="*res://scripts/core/perf_monitor.gd"
 [debug]
 file_logging/enable_file_logging.android=true
 [display]
