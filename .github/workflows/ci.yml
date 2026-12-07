@@ -3,7 +3,7 @@ name: Godot CI
 on:
   pull_request:
   push:
-    branches: [main, develop]
+    branches: [main, develop, "claude/fps-visual-fixes"]
   workflow_dispatch:
 
 permissions:

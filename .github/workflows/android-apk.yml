@@ -8,6 +8,7 @@ on:
       - develop
       - ci/android-apk-cache
       - "integration/**"
+      - "claude/fps-visual-fixes"
     tags:
       - "v*.*.*"
     paths:
