@@ -42,6 +42,7 @@ func _run() -> void:
 	_test_audit_report()
 	await _test_weapon_feedback()
 	await _test_viewmodel_rig()
+	await _test_fov_settings()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -721,7 +722,7 @@ func _test_visual_audit_pipeline() -> void:
 	var report := audit.report
 	_expect(int(result["write_error"]) == OK and FileAccess.file_exists(String(result["zip_path"])), "the audit writes its ZIP")
 	_expect(report.get_result("V00").size() > 0 and report.get_result("V13").size() > 0, "environment and frame-timing results are always produced")
-	_expect(report.results.size() == 14, "every registered test produced exactly one result (got %d)" % report.results.size())
+	_expect(report.results.size() == 15, "every registered test produced exactly one result (got %d)" % report.results.size())
 	for r in report.results:
 		_expect(String(r["id"]) != "" and r["verdict"] in [AuditReport.PASS, AuditReport.WARN, AuditReport.FAIL, AuditReport.INFO, AuditReport.SKIP], "result %s has a valid verdict" % r["id"])
 	if bool(result["real_renderer"]):
@@ -898,4 +899,29 @@ func _test_viewmodel_rig() -> void:
 	_expect(feedback.flash == model.muzzle_flash and feedback.recoil.target == model.recoil_pivot, "feedback is bound to the viewmodel muzzle and pivot")
 	var circles := MobileControls.get_control_circles(Vector2(1280, 720))
 	_expect(circles.size() >= 5, "the touch layout exposes its control circles")
+	player.queue_free()
+
+
+func _test_fov_settings() -> void:
+	_expect(absf(FovMath.horizontal_from_vertical(75.0, 16.0 / 9.0) - 107.51) < 0.05, "75 vertical at 16:9 is about 107.5 horizontal (the audited defect)")
+	_expect(absf(FovMath.vertical_from_horizontal(FovMath.horizontal_from_vertical(60.0, 20.0 / 9.0), 20.0 / 9.0) - 60.0) < 0.001, "horizontal/vertical FOV conversion round-trips")
+	_expect(FovMath.horizontal_from_vertical(60.0, 20.0 / 9.0) > FovMath.horizontal_from_vertical(60.0, 16.0 / 9.0), "a wider aspect gives a wider horizontal FOV")
+	_expect(FovMath.clamp_vertical(5.0) == FovMath.MIN_VERTICAL and FovMath.clamp_vertical(500.0) == FovMath.MAX_VERTICAL, "vertical FOV is clamped")
+	_expect(FovMath.horizontal_from_vertical(FovMath.DEFAULT_VERTICAL, 20.0 / 9.0) <= 105.0, "the default FOV stays at or under 105 horizontal on 20:9")
+	var saved := GameSettings.vertical_fov
+	GameSettings.vertical_fov = 70.0
+	var path := "user://test_settings.cfg"
+	_expect(GameSettings.save_settings(path) == OK, "settings save")
+	GameSettings.vertical_fov = 50.0
+	GameSettings.load_settings(path)
+	_expect(is_equal_approx(GameSettings.vertical_fov, 70.0), "settings persist and reload")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.set_physics_process(false)
+	var cam := player.get_node("Head/Camera3D") as Camera3D
+	_expect(is_equal_approx(cam.fov, 70.0), "the player camera takes the configured FOV")
+	GameSettings.vertical_fov = 55.0
+	_expect(is_equal_approx(cam.fov, 55.0), "changing the setting updates the live camera")
+	GameSettings.vertical_fov = saved
 	player.queue_free()

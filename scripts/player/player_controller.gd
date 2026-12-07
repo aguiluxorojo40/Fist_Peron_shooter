@@ -26,6 +26,8 @@ func _ready() -> void:
 	current_health = maximum_health
 	_publish_health()
 	EventBus.hud_refresh_requested.connect(_publish_health)
+	_apply_fov()
+	GameSettings.changed.connect(_apply_fov)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -37,6 +39,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		apply_look((event as InputEventMouseMotion).relative)
 	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _apply_fov() -> void:
+	var camera := head.get_node_or_null("Camera3D") as Camera3D
+	if camera != null:
+		camera.fov = GameSettings.vertical_fov
 
 
 func _publish_health() -> void:

@@ -55,6 +55,7 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 		_step("V09", "Feedback visual del disparo", true, _v09_shot_feedback),
 		_step("V10", "Filtrado de texturas y aliasing", true, _v10_texture_filtering),
 		_step("V12", "Escena real del juego (materiales y aspecto)", true, _v12_game_scene),
+		_step("V14", "Comparacion de FOV (60/65/75) en 16:9 y 20:9", true, _v13_fov_compare),
 	]
 	for i in _steps.size():
 		var st := _steps[i]
@@ -1261,3 +1262,74 @@ static func _spread(values: Array[float]) -> float:
 		lo = minf(lo, v)
 		hi = maxf(hi, v)
 	return hi - lo
+
+
+## Same scene at several vertical FOVs and aspects. Measures, from the image, how much a world-size-constant object
+## is stretched at the screen periphery relative to the centre, and reports the horizontal FOV (analytic).
+func _v13_fov_compare() -> void:
+	_new_set()
+	var p := _spawn_player()
+	_hide_weapon(p)
+	await _physics_frames(4)
+	var cam := _player_camera(p)
+	AuditProps.floor_slab(_set, 80.0, AuditProps.unlit(Color(0.25, 0.25, 0.25)))
+	var depth := 6.0
+	var yellow := Color(1, 1, 0)
+	var fovs: Array[float] = [60.0, 65.0, 75.0]
+	var aspects := {"16_9": 16.0 / 9.0, "20_9": 20.0 / 9.0}
+	var details := {}
+	var original := Vector2i(_size)
+	var worst_stretch := 0.0
+	var stretch_default := 0.0
+	for key in aspects:
+		var w := int(round(float(original.y) * float(aspects[key]))) & ~1
+		_viewport.size = Vector2i(w, original.y)
+		_size = Vector2i(w, original.y)
+		for fov in fovs:
+			cam.fov = fov
+			for c in _set.get_children():
+				if c is MeshInstance3D and c.name.begins_with("FovMarker"):
+					c.queue_free()
+			await get_tree().process_frame
+			var angles: Array[float] = [0.0, 30.0]
+			for a in angles:
+				var world: Vector3 = cam.global_transform * Vector3(depth * sin(deg_to_rad(a)), 0.0, -depth * cos(deg_to_rad(a)))
+				var m := AuditProps.marker(_set, world, yellow, 0.6)
+				m.name = "FovMarker%d" % int(a)
+			var img := await _grab(3)
+			var widths := {}
+			for a in angles:
+				var world: Vector3 = cam.global_transform * Vector3(depth * sin(deg_to_rad(a)), 0.0, -depth * cos(deg_to_rad(a)))
+				if cam.is_position_behind(world):
+					continue
+				var pred := cam.unproject_position(world)
+				if pred.x < 8.0 or pred.x > float(_size.x) - 8.0:
+					details["fov%d_%s_marker_%d_offscreen" % [int(fov), key, int(a)]] = true
+					continue
+				var f := ImageProbe.find_color(img, yellow, 0.25, Rect2i(int(pred.x) - 120, int(pred.y) - 120, 240, 240), 1)
+				if bool(f["found"]):
+					widths[a] = float((f["bbox"] as Rect2i).size.x)
+			var tag := "fov%d_%s" % [int(fov), key]
+			details[tag + "_hfov_deg"] = FovMath.horizontal_from_vertical(fov, float(aspects[key]))
+			if widths.has(0.0) and widths.has(30.0) and float(widths[0.0]) > 0.0:
+				var stretch := float(widths[30.0]) / float(widths[0.0])
+				details[tag + "_marker_width_30deg_vs_center"] = stretch
+				worst_stretch = maxf(worst_stretch, stretch)
+				if int(fov) == int(FovMath.DEFAULT_VERTICAL) and key == "20_9":
+					stretch_default = stretch
+			if int(fov) == 60 or int(fov) == 75:
+				_keep("V14_%s" % tag, img)
+	_viewport.size = original
+	_size = original
+	cam.fov = GameSettings.vertical_fov
+	await get_tree().process_frame
+	details["default_vertical_fov"] = FovMath.DEFAULT_VERTICAL
+	details["worst_marker_stretch_30deg"] = worst_stretch
+	var verdict := AuditReport.INFO
+	var note := "Comparacion medida en imagen. FOV vertical por defecto %d (hFOV %.0f a 16:9, %.0f a 20:9). Estiramiento de un objeto a 30 grados fuera de eje respecto al centro: peor caso x%.2f." % [int(FovMath.DEFAULT_VERTICAL), FovMath.horizontal_from_vertical(FovMath.DEFAULT_VERTICAL, 16.0 / 9.0), FovMath.horizontal_from_vertical(FovMath.DEFAULT_VERTICAL, 20.0 / 9.0), worst_stretch]
+	if FovMath.horizontal_from_vertical(GameSettings.vertical_fov, 20.0 / 9.0) > 105.0:
+		verdict = AuditReport.WARN
+		note += " El FOV horizontal a 20:9 supera 105 grados."
+	elif details.size() > 3:
+		verdict = AuditReport.PASS
+	report.add_result("V14", "Comparacion de FOV (60/65/75) en 16:9 y 20:9", "camera", verdict, details, note)

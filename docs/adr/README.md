@@ -7,3 +7,4 @@ folder and remain in [`docs/architecture/`](../architecture/); they are not move
 |---|---|
 | [0012](ADR-0012-weapon-feedback.md) | Weapon feedback: separate presentation from damage logic |
 | [0013](ADR-0013-viewmodel-camera.md) | Independent weapon camera (viewmodel) |
+| [0014](ADR-0014-fov-config.md) | Centralised, configurable vertical FOV (default 60) |
