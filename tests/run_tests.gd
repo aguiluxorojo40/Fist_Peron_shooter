@@ -38,6 +38,9 @@ func _run() -> void:
 	_test_touch_controls()
 	_test_engine_errors_are_logged()
 	_test_integrated_main_scene()
+	_test_image_probe()
+	_test_audit_report()
+	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -613,3 +616,138 @@ func _expect(condition: bool, description: String) -> void:
 		return
 	_failures += 1
 	push_error("FAILED: %s" % description)
+
+
+# --- FULL VISUAL AUDIT (ADR-0011) ---------------------------------------------------------------
+
+func _solid_image(w: int, h: int, color: Color) -> Image:
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(color)
+	return img
+
+
+func _test_image_probe() -> void:
+	var img := _solid_image(100, 100, Color.BLACK)
+	for y in range(30, 40):
+		for x in range(40, 50):
+			img.set_pixel(x, y, Color(1, 0, 0))
+	var hit := ImageProbe.find_color(img, Color(1, 0, 0), 0.1)
+	_expect(bool(hit["found"]), "find_color finds a painted square")
+	_expect(is_equal_approx(float(hit["x"]), 45.0) and is_equal_approx(float(hit["y"]), 35.0), "find_color returns the continuous centroid (pixel centres at +0.5)")
+	_expect(int(hit["count"]) == 100, "find_color counts the painted pixels")
+	_expect(hit["bbox"] == Rect2i(40, 30, 10, 10), "find_color returns the exact bounding box")
+	_expect(not bool(ImageProbe.find_color(img, Color(0, 0, 1), 0.1)["found"]), "find_color reports absence of a colour")
+	_expect(not bool(ImageProbe.find_color(img, Color(1, 0, 0), 0.1, Rect2i(0, 0, 20, 20))["found"]), "find_color honours the search region")
+	_expect(is_equal_approx(ImageProbe.mean_color(img, Rect2i(40, 30, 10, 10)).r, 1.0), "mean_color over a region")
+	var checker := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	for y in 16:
+		for x in 16:
+			checker.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.BLACK)
+	_expect(ImageProbe.stddev_luma(checker) > 0.45, "a black/white checker has high luma deviation")
+	_expect(is_zero_approx(ImageProbe.stddev_luma(_solid_image(8, 8, Color(0.4, 0.4, 0.4)))), "a flat image has zero luma deviation")
+	var changed := _solid_image(100, 100, Color.BLACK)
+	for y in 10:
+		for x in 10:
+			changed.set_pixel(x, y, Color.WHITE)
+	_expect(is_zero_approx(ImageProbe.diff_fraction(_solid_image(100, 100, Color.BLACK), _solid_image(100, 100, Color.BLACK), 0.02, 1)), "identical images differ by zero")
+	_expect(is_equal_approx(ImageProbe.diff_fraction(_solid_image(100, 100, Color.BLACK), changed, 0.02, 1), 0.01), "a 10x10 change on 100x100 is exactly 1% different")
+	_expect(is_equal_approx(ImageProbe.diff_fraction(_solid_image(10, 10, Color.BLACK), _solid_image(20, 20, Color.BLACK)), 1.0), "images of different sizes count as fully different")
+	_expect(ImageProbe.distinct_colors(img, 4, 1) == 2, "distinct_colors counts quantised colours")
+	_expect(is_equal_approx(ImageProbe.angle_from_vertical_deg(Vector2(0, 0), Vector2(10, 10)), 45.0), "a 45 degree diagonal is 45 from vertical")
+	_expect(is_zero_approx(ImageProbe.angle_from_vertical_deg(Vector2(5, 0), Vector2(5, 80))), "a vertical line has zero tilt")
+	_expect(ImageProbe.angle_from_vertical_deg(Vector2(10, 0), Vector2(0, 10)) < 0.0, "tilt keeps its sign")
+	_expect(is_equal_approx(ImageProbe.implied_focal(100.0, atan(0.25)), 400.0), "implied focal length from an off-axis feature")
+	_expect(is_zero_approx(ImageProbe.srgb_to_linear(0.0)) and is_equal_approx(ImageProbe.srgb_to_linear(1.0), 1.0), "sRGB to linear keeps the endpoints")
+	_expect(absf(ImageProbe.srgb_to_linear(0.5) - 0.214) < 0.002, "sRGB 0.5 is about 0.214 linear")
+	var canvas := _solid_image(20, 20, Color.BLACK)
+	ImageProbe.draw_cross(canvas, Vector2(10, 10), Color.GREEN, 3)
+	_expect(canvas.get_pixel(10, 7) == Color.GREEN and canvas.get_pixel(13, 10) == Color.GREEN, "draw_cross paints the arms")
+	ImageProbe.draw_cross(canvas, Vector2(0, 0), Color.GREEN, 50)  # must not crash on borders
+	_expect(true, "draw_cross clips at the image border")
+
+
+func _test_audit_report() -> void:
+	var report := AuditReport.new()
+	report.meta = {"adapter": "unit", "real_renderer": true}
+	report.add_result("T1", "ok", "camera", AuditReport.PASS, {"a": 1.5})
+	report.add_result("T2", "warned", "camera", AuditReport.WARN, {"b": "x,y"})
+	report.add_result("T3", "failed", "feedback", AuditReport.FAIL, {})
+	report.add_result("T4", "skipped", "renderer", AuditReport.SKIP, {})
+	var summary := report.summary()
+	_expect(summary["overall"] == AuditReport.FAIL, "a FAIL result makes the overall verdict FAIL")
+	_expect(int(summary["counts"][AuditReport.PASS]) == 1 and int(summary["counts"][AuditReport.SKIP]) == 1, "summary counts each verdict")
+	_expect((summary["by_layer"]["camera"]["WARN"] as Array) == ["T2"], "attribution lists a WARN under its suspect layer")
+	_expect((summary["by_layer"]["feedback"]["FAIL"] as Array) == ["T3"], "attribution lists a FAIL under its suspect layer")
+	_expect((summary["by_layer"]["renderer"]["FAIL"] as Array).is_empty(), "a SKIP is not attributed to a layer")
+	var only_pass := AuditReport.new()
+	only_pass.add_result("P", "p", "none", AuditReport.PASS, {})
+	_expect(only_pass.summary()["overall"] == AuditReport.PASS, "all PASS gives an overall PASS")
+	var only_skipped := AuditReport.new()
+	only_skipped.add_result("S", "s", "renderer", AuditReport.SKIP, {})
+	only_skipped.add_result("I", "i", "none", AuditReport.INFO, {})
+	_expect(only_skipped.summary()["overall"] == AuditReport.INCOMPLETE, "a report with nothing verified is INCOMPLETE, never PASS")
+	_expect(report.get_result("T2")["title"] == "warned" and report.get_result("nope").is_empty(), "results are retrievable by id")
+	_expect(report.to_csv().begins_with("test_id,verdict,suspect,key,value"), "CSV has a header")
+	_expect(report.to_csv().contains("T2,WARN,camera,b,x;y"), "CSV escapes commas in values")
+	_expect(report.to_markdown().contains("Sintoma -> prueba") and report.to_markdown().contains("V09"), "markdown embeds the symptom map")
+	_expect(report.to_clipboard_summary().contains("T3 FAIL failed [feedback]"), "clipboard summary lists every result")
+	report.add_shot("empty", Image.new())
+	_expect(report.shots.is_empty(), "an empty image is never stored as a screenshot")
+	report.add_shot("solid", _solid_image(8, 8, Color.RED))
+	var path := ProjectSettings.globalize_path("user://ci_audit_report.zip")
+	var err := report.write_zip(path, {"extra.txt": "hello"})
+	_expect(err == OK, "the report ZIP is written")
+	var reader := ZIPReader.new()
+	_expect(reader.open(path) == OK, "the report ZIP can be re-opened")
+	var files := reader.get_files()
+	_expect("report.json" in files and "report.md" in files and "measurements.csv" in files, "the ZIP holds report.json, report.md and measurements.csv")
+	_expect("screenshots/solid.png" in files and "extra.txt" in files, "the ZIP holds screenshots and extra files")
+	var parsed: Variant = JSON.parse_string(reader.read_file("report.json").get_string_from_utf8())
+	_expect(parsed is Dictionary and (parsed as Dictionary)["results"].size() == 4, "report.json round-trips")
+	var png := Image.new()
+	_expect(png.load_png_from_buffer(reader.read_file("screenshots/solid.png")) == OK and png.get_pixel(0, 0) == Color.RED, "a stored screenshot decodes to the original pixels")
+	reader.close()
+	DirAccess.remove_absolute(path)
+
+
+func _test_visual_audit_pipeline() -> void:
+	var mouse_before := Input.mouse_mode
+	var audit := VisualAudit.new()
+	add_child(audit)
+	var result: Dictionary = await audit.run("user://ci_visual_audit")
+	audit.queue_free()
+	var report := audit.report
+	_expect(int(result["write_error"]) == OK and FileAccess.file_exists(String(result["zip_path"])), "the audit writes its ZIP")
+	_expect(report.get_result("V00").size() > 0 and report.get_result("V13").size() > 0, "environment and frame-timing results are always produced")
+	_expect(report.results.size() == 14, "every registered test produced exactly one result (got %d)" % report.results.size())
+	for r in report.results:
+		_expect(String(r["id"]) != "" and r["verdict"] in [AuditReport.PASS, AuditReport.WARN, AuditReport.FAIL, AuditReport.INFO, AuditReport.SKIP], "result %s has a valid verdict" % r["id"])
+	if bool(result["real_renderer"]):
+		_expect(report.get_result("V01")["verdict"] != AuditReport.SKIP, "with a real renderer the capture self-test runs")
+		_expect(report.shots.size() > 10, "with a real renderer screenshots are captured")
+	else:
+		var skipped := 0
+		for id in ["V02", "V03", "V04", "V05", "V06", "V07", "V08", "V09", "V10", "V12"]:
+			if report.get_result(id)["verdict"] == AuditReport.SKIP:
+				skipped += 1
+		_expect(skipped == 10, "without a real renderer every image test is SKIP, never invented (%d/10)" % skipped)
+		_expect(report.shots.is_empty(), "without a real renderer no screenshots exist")
+	_expect(Input.mouse_mode == mouse_before, "the audit restores the mouse mode")
+	_expect(not Input.is_action_pressed("move_forward") and not Input.is_action_pressed("jump"), "the audit releases the actions it pressed")
+	var reader := ZIPReader.new()
+	_expect(reader.open(String(result["zip_path"])) == OK and "device.json" in reader.get_files() and "log_tail.txt" in reader.get_files(), "the audit ZIP carries device.json and log_tail.txt")
+	reader.close()
+	DirAccess.remove_absolute(String(result["zip_path"]))
+
+	var overlay := (load("res://scenes/ui/pause_overlay.tscn") as PackedScene).instantiate() as PauseOverlay
+	get_tree().root.add_child(overlay)
+	var button := overlay.get_node("Center/Panel/FullAudit") as Button
+	_expect(button != null and button.text == "FULL VISUAL AUDIT", "the pause overlay exposes the FULL VISUAL AUDIT button")
+	var first: Variant = overlay.call("start_visual_audit")  # dynamic call: keep the coroutine un-awaited
+	_expect(overlay.is_audit_running() and button.disabled, "the button is disabled while an audit runs")
+	_expect(((await overlay.start_visual_audit()) as Dictionary).is_empty(), "a second audit cannot start while one is running")
+	var overlay_result: Dictionary = await first
+	_expect(not overlay.is_audit_running() and not button.disabled, "the button is re-enabled when the audit ends")
+	_expect((overlay.get_node("Center/Panel/AuditStatus") as Label).text.contains("ZIP:"), "the overlay shows where the ZIP was written")
+	DirAccess.remove_absolute(String(overlay_result.get("zip_path", "")))
+	overlay.free()

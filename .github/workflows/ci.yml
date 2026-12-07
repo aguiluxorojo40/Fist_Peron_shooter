@@ -50,3 +50,49 @@ jobs:
             echo "::error::Script errors were reported during project startup"
             exit 1
           fi
+
+  visual-audit:
+    # ADR-0011. Software OpenGL (Mesa llvmpipe) under Xvfb: validates the audit pipeline and gives a DESKTOP
+    # baseline of what the renderer does. It is NOT evidence about Android; only a ZIP produced on a phone is.
+    name: Visual audit (desktop software GL baseline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Install software rendering stack
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1 \
+            libx11-6 libxcursor1 libxinerama1 libxi6 libxrandr2 libasound2t64 unzip
+
+      - name: Set up Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.7.2
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --import
+
+      - name: Run FULL VISUAL AUDIT
+        run: tools/ci/run_visual_audit.sh "${RUNNER_TEMP}/visual-audit"
+
+      - name: Publish report summary
+        if: always()
+        shell: bash
+        run: |
+          zip_file="$(ls "${RUNNER_TEMP}"/visual-audit/*.zip 2>/dev/null | head -n 1 || true)"
+          if [ -n "$zip_file" ]; then
+            echo '### FULL VISUAL AUDIT (desktop software GL, not Android)' >> "$GITHUB_STEP_SUMMARY"
+            unzip -p "$zip_file" report.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload audit ZIP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-audit-desktop-baseline
+          path: ${{ runner.temp }}/visual-audit/
+          if-no-files-found: warn
+          retention-days: 14

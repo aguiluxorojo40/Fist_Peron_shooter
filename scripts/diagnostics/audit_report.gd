@@ -1,0 +1,170 @@
+class_name AuditReport
+extends RefCounted
+## Collects the results of a visual audit and serialises them (JSON, Markdown, CSV, ZIP). See ADR-0011.
+
+const PASS := "PASS"
+const WARN := "WARN"
+const FAIL := "FAIL"
+const INFO := "INFO"
+const SKIP := "SKIP"
+const INCOMPLETE := "INCOMPLETE"
+
+const LAYERS: Array[String] = ["camera", "material", "renderer", "input", "physics", "feedback"]
+
+## Which test answers which symptom the tester reported. Kept next to the report so every ZIP is self-explaining.
+const SYMPTOM_MAP: Array[Array] = [
+	["Paredes que se inclinan al mirar arriba/abajo", "V04, V05"],
+	["Perspectiva tipo Doom / 'raycasteada'", "V04, V10, V12"],
+	["El 'brazo' (arma) se ve raro", "V08"],
+	["Disparo sin efecto ni proyectil ('magia')", "V09"],
+	["El salto parece bajo", "V07"],
+	["Movimiento poco natural", "V06, V07"],
+]
+
+var meta: Dictionary = {}
+var results: Array[Dictionary] = []
+var shots: Array[Dictionary] = []  # {name, bytes}
+
+
+func add_result(id: String, title: String, suspect: String, verdict: String, measurements: Dictionary, notes: String = "") -> void:
+	results.append({
+		"id": id,
+		"title": title,
+		"suspect": suspect,
+		"verdict": verdict,
+		"measurements": measurements,
+		"notes": notes,
+	})
+
+
+func add_shot(shot_name: String, img: Image) -> void:
+	if img == null or img.is_empty():
+		return
+	shots.append({"name": shot_name, "bytes": img.save_png_to_buffer()})
+
+
+func get_result(id: String) -> Dictionary:
+	for r in results:
+		if r["id"] == id:
+			return r
+	return {}
+
+
+func summary() -> Dictionary:
+	var counts := {PASS: 0, WARN: 0, FAIL: 0, INFO: 0, SKIP: 0}
+	var by_layer := {}
+	for layer in LAYERS:
+		by_layer[layer] = {"WARN": [], "FAIL": []}
+	for r in results:
+		var verdict: String = r["verdict"]
+		counts[verdict] = int(counts.get(verdict, 0)) + 1
+		var suspect: String = r["suspect"]
+		if (verdict == WARN or verdict == FAIL) and by_layer.has(suspect):
+			(by_layer[suspect][verdict] as Array).append(r["id"])
+	var overall := PASS
+	if counts[FAIL] > 0:
+		overall = FAIL
+	elif counts[WARN] > 0:
+		overall = WARN
+	elif counts[PASS] == 0:
+		overall = INCOMPLETE  # nothing was actually verified (e.g. no real renderer): never report that as PASS
+	return {"counts": counts, "by_layer": by_layer, "overall": overall, "tests": results.size()}
+
+
+func to_dictionary() -> Dictionary:
+	return {"meta": meta, "summary": summary(), "results": results}
+
+
+func to_json() -> String:
+	return JSON.stringify(to_dictionary(), "\t")
+
+
+func to_csv() -> String:
+	var lines := PackedStringArray(["test_id,verdict,suspect,key,value"])
+	for r in results:
+		var m: Dictionary = r["measurements"]
+		if m.is_empty():
+			lines.append("%s,%s,%s,," % [r["id"], r["verdict"], r["suspect"]])
+		for key in m:
+			lines.append("%s,%s,%s,%s,%s" % [r["id"], r["verdict"], r["suspect"], key, _csv_value(m[key])])
+	return "\n".join(lines) + "\n"
+
+
+func to_markdown() -> String:
+	var s := summary()
+	var c: Dictionary = s["counts"]
+	var out := PackedStringArray()
+	out.append("# FULL VISUAL AUDIT")
+	out.append("")
+	out.append("Resultado global: **%s** (%d pruebas: %d PASS, %d WARN, %d FAIL, %d INFO, %d SKIP)" % [
+		s["overall"], s["tests"], c[PASS], c[WARN], c[FAIL], c[INFO], c[SKIP]])
+	out.append("")
+	out.append("Render: **%s** | driver: %s | tamaño de captura: %s" % [
+		meta.get("adapter", "?"), meta.get("rendering_driver", "?"), meta.get("capture_size", "?")])
+	out.append("Real renderer capturado: **%s**. %s" % [meta.get("real_renderer", false), meta.get("honesty", "")])
+	out.append("")
+	out.append("## Donde esta el problema (atribucion por capa)")
+	out.append("")
+	out.append("| Capa | FAIL | WARN |")
+	out.append("|---|---|---|")
+	var by_layer: Dictionary = s["by_layer"]
+	for layer in LAYERS:
+		out.append("| %s | %s | %s |" % [layer, _ids((by_layer[layer] as Dictionary)["FAIL"]), _ids((by_layer[layer] as Dictionary)["WARN"])])
+	out.append("")
+	out.append("## Sintoma -> prueba")
+	out.append("")
+	for pair in SYMPTOM_MAP:
+		out.append("- %s -> %s" % [pair[0], pair[1]])
+	out.append("")
+	out.append("## Pruebas")
+	for r in results:
+		out.append("")
+		out.append("### %s %s -- %s (sospechoso: %s)" % [r["id"], r["title"], r["verdict"], r["suspect"]])
+		if String(r["notes"]) != "":
+			out.append(String(r["notes"]))
+		var m: Dictionary = r["measurements"]
+		for key in m:
+			out.append("- `%s`: %s" % [key, _csv_value(m[key])])
+	return "\n".join(out) + "\n"
+
+
+## One short block suitable for the clipboard (a tester can paste it from a phone).
+func to_clipboard_summary() -> String:
+	var s := summary()
+	var lines := PackedStringArray(["FULL VISUAL AUDIT %s | %s | real_renderer=%s" % [s["overall"], meta.get("adapter", "?"), meta.get("real_renderer", false)]])
+	for r in results:
+		lines.append("%s %s %s [%s]" % [r["id"], r["verdict"], r["title"], r["suspect"]])
+	return "\n".join(lines)
+
+
+## Writes the ZIP. `extra_files` maps in-zip names to text. Returns an Error code.
+func write_zip(path: String, extra_files: Dictionary = {}) -> Error:
+	var packer := ZIPPacker.new()
+	var err := packer.open(path)
+	if err != OK:
+		return err
+	var files := {
+		"report.md": to_markdown(),
+		"report.json": to_json(),
+		"measurements.csv": to_csv(),
+	}
+	files.merge(extra_files, true)
+	for file_name in files:
+		packer.start_file(String(file_name))
+		packer.write_file(String(files[file_name]).to_utf8_buffer())
+		packer.close_file()
+	for shot in shots:
+		packer.start_file("screenshots/%s.png" % shot["name"])
+		packer.write_file(shot["bytes"])
+		packer.close_file()
+	return packer.close()
+
+
+static func _ids(ids: Array) -> String:
+	return "-" if ids.is_empty() else ", ".join(PackedStringArray(ids))
+
+
+static func _csv_value(v: Variant) -> String:
+	if v is float:
+		return "%.4f" % v
+	return str(v).replace(",", ";").replace("\n", " ")
