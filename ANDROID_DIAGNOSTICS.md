@@ -35,3 +35,9 @@ adb exec-out run-as com.aguiluxorojo.fistperon cat files/logs/runtime.log > runt
 ```
 
 The persistent file contains events emitted through `LogService` and automatic startup, scene, phase, and lifecycle records. Godot engine errors and native Android stack traces must still be captured from Logcat; they are not guaranteed to be mirrored into the application log.
+## Retrieving the log without adb (ADR-0010)
+
+- Engine and script errors/warnings are now also written to `runtime.log` with `"source": "engine"` (function, file, line, code, backtrace).
+- On Android Godot's own `godot.log` is enabled (`debug/file_logging/enable_file_logging.android`).
+- Pause the game (Android back button) and tap **COPY LOG**: the last 200 lines go to the clipboard and the overlay shows the session id and log path. Paste them into a message.
+- Native crashes (outside GDScript) are still only visible in Logcat.

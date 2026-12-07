@@ -36,6 +36,7 @@ func _run() -> void:
 	_test_player_fsm_graph_and_death()
 	_test_analog_move_direction()
 	_test_touch_controls()
+	_test_engine_errors_are_logged()
 	_test_integrated_main_scene()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -564,6 +565,46 @@ func _test_integrated_main_scene() -> void:
 	for action in InputMap.get_actions():
 		Input.action_release(action)
 	main.free()
+
+
+func _test_engine_errors_are_logged() -> void:
+	var marker := "engine-capture-probe-%d" % Time.get_ticks_usec()
+	push_error(marker)
+	var occurrences := 0
+	var entry: Dictionary = {}
+	for line in LogService.get_recent_lines(50):
+		if marker in line:
+			occurrences += 1
+			entry = JSON.parse_string(line)
+	_expect(occurrences == 1, "an engine push_error is recorded once in runtime.log")
+	_expect(entry.get("context", {}).get("source", "") == "engine" and entry.get("level", "") == "ERROR", "engine errors are tagged source=engine, level ERROR")
+
+	var warning_marker := "engine-warning-probe-%d" % Time.get_ticks_usec()
+	push_warning(warning_marker)
+	var warning_entry: Dictionary = {}
+	for line in LogService.get_recent_lines(50):
+		if warning_marker in line:
+			warning_entry = JSON.parse_string(line)
+	_expect(warning_entry.get("level", "") == "WARNING", "engine warnings are recorded as WARNING")
+
+	var own_marker := "logservice-own-probe-%d" % Time.get_ticks_usec()
+	LogService.error(own_marker)
+	var own_count := 0
+	for line in LogService.get_recent_lines(50):
+		if own_marker in line:
+			own_count += 1
+	_expect(own_count == 1, "a LogService error is not duplicated by the engine capture")
+
+	_expect(LogService.get_recent_lines(3).size() <= 3, "get_recent_lines honours the requested count")
+	_expect(not LogService.get_session_id().is_empty(), "the session id is available for diagnostics")
+
+	var overlay := (load("res://scenes/ui/pause_overlay.tscn") as PackedScene).instantiate() as PauseOverlay
+	get_tree().root.add_child(overlay)
+	EventBus.gameplay_pause_changed.emit(true)
+	_expect(overlay.get_node("Center/Panel/LogInfo").text.contains(LogService.get_session_id()), "the pause overlay shows the session id and log path")
+	_expect(overlay.copy_log_to_clipboard() > 0, "COPY LOG copies the recent log lines")
+	EventBus.gameplay_pause_changed.emit(false)
+	overlay.free()
 
 
 func _expect(condition: bool, description: String) -> void:
