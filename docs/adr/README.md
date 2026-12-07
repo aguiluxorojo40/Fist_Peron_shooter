@@ -6,4 +6,4 @@ folder and remain in [`docs/architecture/`](../architecture/); they are not move
 | ADR | Title |
 |---|---|
 | [0012](ADR-0012-weapon-feedback.md) | Weapon feedback: separate presentation from damage logic |
-- [ADR-0013](ADR-0013-viewmodel-camera.md): cámara de arma independiente
+| [0013](ADR-0013-viewmodel-camera.md) | Independent weapon camera (viewmodel) |
