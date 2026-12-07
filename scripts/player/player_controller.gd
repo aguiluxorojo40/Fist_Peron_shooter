@@ -119,6 +119,8 @@ func take_damage(amount: float) -> void:
 
 	current_health = maxf(current_health - amount, 0.0)
 	_publish_health()
+	if is_in_group("player"):
+		EventBus.player_damaged.emit(amount)
 
 	if current_health <= 0.0:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

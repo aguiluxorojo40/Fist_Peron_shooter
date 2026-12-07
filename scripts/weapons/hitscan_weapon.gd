@@ -87,7 +87,7 @@ func fire() -> void:
 	var hit := camera.get_world_3d().direct_space_state.intersect_ray(query)
 	var result := {
 		"origin": query.from, "end": query.to, "hit": not hit.is_empty(),
-		"position": query.to, "normal": Vector3.ZERO, "collider": null, "damaged": false,
+		"position": query.to, "normal": Vector3.ZERO, "collider": null, "damaged": false, "killed": false,
 	}
 	if not hit.is_empty():
 		result["position"] = hit["position"]
@@ -98,6 +98,10 @@ func fire() -> void:
 		if target != null and target.has_method("take_damage"):
 			target.call("take_damage", maxf(damage, 0.0))
 			result["damaged"] = true
+			var remaining: Variant = target.get("current_health")
+			result["killed"] = remaining != null and float(remaining) <= 0.0
+			if _shooter != null and _shooter.is_in_group("player"):
+				EventBus.hit_confirmed.emit(bool(result["killed"]))
 	fired.emit(result)
 
 

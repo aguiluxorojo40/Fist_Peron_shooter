@@ -3,7 +3,8 @@ extends Node
 ## Presentation layer for a HitscanWeapon (ADR-0012). It listens to the weapon's `fired`, `dry_fired` and `reloaded`
 ## signals, so effects never depend on ammo changes and damage logic never depends on effects.
 ## Valid shot  -> muzzle flash, recoil, tracer, impact (when something was hit).
-## Dry fire    -> no visual effect; `dry_fire_played` is emitted for audio (none exists yet).
+## Dry fire    -> no visual effect; click sound and `dry_fire_played`.
+## Audio       -> shot, hit tick, dry click and reload sounds from a pooled SfxPool.
 ## Reload      -> reload dip.
 
 signal shot_presented(result: Dictionary)
@@ -20,6 +21,12 @@ var flash: MuzzleFlash
 var recoil: WeaponRecoil
 var tracers: TracerSystem
 var impacts: ImpactEffect
+var sfx: SfxPool
+
+const SND_SHOT := preload("res://assets/audio/shot.wav")
+const SND_DRY := preload("res://assets/audio/dry.wav")
+const SND_RELOAD := preload("res://assets/audio/reload.wav")
+const SND_HIT := preload("res://assets/audio/hit.wav")
 
 var _muzzle: Node3D
 var _muzzle_world_override: Callable  # () -> Vector3 ; tracer origin when the muzzle lives in another world
@@ -33,6 +40,9 @@ func _ready() -> void:
 	impacts = ImpactEffect.new()
 	impacts.name = "Impacts"
 	add_child(impacts)
+	sfx = SfxPool.new()
+	sfx.name = "Sfx"
+	add_child(sfx)
 	recoil = WeaponRecoil.new()
 	recoil.name = "Recoil"
 	add_child(recoil)
@@ -74,15 +84,20 @@ func _on_fired(result: Dictionary) -> void:
 	tracers.emit_tracer(start, result["end"])
 	if bool(result["hit"]):
 		impacts.spawn_at(result["position"], result["normal"])
+	sfx.play(SND_SHOT, -4.0, randf_range(0.96, 1.04))
+	if bool(result.get("damaged", false)):
+		sfx.play(SND_HIT, -6.0, randf_range(0.95, 1.1))
 	shot_presented.emit(result)
 
 
 func _on_dry_fired() -> void:
+	sfx.play(SND_DRY, -8.0)
 	dry_fire_played.emit()
 
 
 func _on_reloaded(_loaded: int) -> void:
 	recoil.play_reload()
+	sfx.play(SND_RELOAD, -6.0)
 
 
 func _tracer_start(result: Dictionary) -> Vector3:

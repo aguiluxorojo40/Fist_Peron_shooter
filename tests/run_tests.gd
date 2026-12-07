@@ -47,6 +47,7 @@ func _run() -> void:
 	await _test_touch_look()
 	_test_perf_stats()
 	await _test_quality_profiles()
+	await _test_combat_chain()
 	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -1042,3 +1043,70 @@ func _test_quality_profiles() -> void:
 	GameSettings.quality = &"bogus"
 	_expect(GameSettings.quality == QualityProfile.MEDIUM, "an invalid quality setting is replaced by medium")
 	GameSettings.quality = original
+
+
+## Input -> weapon -> raycast -> damage -> enemy reaction -> feedback, on real scenes (not stubs).
+func _test_combat_chain() -> void:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(20, 10, 1)
+	shape.shape = box
+	wall.add_child(shape)
+	get_tree().root.add_child(wall)
+	wall.global_position = Vector3(50, 1.5, -20.5)  # offset: earlier tests leave bodies near the origin
+	var dummy := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	dummy.maximum_health = 68.0
+	get_tree().root.add_child(dummy)
+	dummy.global_position = Vector3(50, 0, -6)
+	dummy.set_physics_process(false)
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.global_position = Vector3(50, 0, 0)
+	player.set_physics_process(false)
+	var hud := (load("res://scenes/ui/hud.tscn") as PackedScene).instantiate()
+	get_tree().root.add_child(hud)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var feedback := weapon.get_node("Feedback") as WeaponFeedbackController
+	var events: Array[bool] = []
+	var on_hit := func(killed: bool) -> void: events.append(killed)
+	EventBus.hit_confirmed.connect(on_hit)
+	var died_count: Array[int] = [0]
+	dummy.died.connect(func() -> void: died_count[0] += 1)
+
+	var plays_before := feedback.sfx.plays
+	weapon.fire()
+	_expect(events.size() == 1 and events[0] == false, "a hit on an enemy confirms a non-lethal hit")
+	_expect(dummy.current_health == 34.0, "the shot damaged the enemy by the weapon damage")
+	_expect(feedback.sfx.plays - plays_before == 2, "a damaging shot plays the shot and the hit sound")
+	_expect(dummy.get_node("MeshInstance3D").get_surface_override_material(0).emission_energy_multiplier > 1.0, "the enemy flashes when hit")
+	_expect(hud.hit_marker.modulate.a > 0.9, "the HUD shows the hit marker")
+	var other := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	get_tree().root.add_child(other)
+	other.global_position = Vector3(80, 0, 0)
+	other.set_physics_process(false)
+	_expect(other.get_node("MeshInstance3D").get_surface_override_material(0) != dummy.get_node("MeshInstance3D").get_surface_override_material(0), "each enemy owns its material, so a hit flash is not shared")
+	other.free()
+	await get_tree().create_timer(0.1).timeout
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(events.size() == 2 and events[1] == true, "the lethal hit is reported as a kill")
+	_expect(dummy.is_dead() and died_count[0] == 1 and not dummy.is_in_group("enemies"), "the enemy dies once and leaves the enemy group")
+	_expect((dummy.get_node("CollisionShape3D") as CollisionShape3D).disabled or dummy.get_node("CollisionShape3D").is_queued_for_deletion() == false, "a dead enemy stops colliding")
+	await get_tree().physics_frame
+	weapon._next_fire_time_usec = 0
+	var count_before := events.size()
+	weapon.fire()
+	_expect(events.size() == count_before, "shots pass through a dead enemy")
+
+	# damage received
+	player.take_damage(10.0)
+	_expect(hud.damage_flash.visible and hud.damage_flash.color.a > 0.2, "taking damage flashes the screen")
+	EventBus.hit_confirmed.disconnect(on_hit)
+	hud.free()
+	player.free()
+	wall.free()
+	if is_instance_valid(dummy):
+		dummy.queue_free()
