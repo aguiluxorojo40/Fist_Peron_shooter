@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Runs the headless Godot test scene and fails on anything a plain exit code would miss.
-# Usage: tools/ci/run_tests.sh [minimum_assertions]
+# Usage: tools/ci/run_tests.sh [minimum_assertions]   (default: tools/ci/min_assertions.txt)
 # TEST_TIMEOUT (seconds, default 180) bounds the run: a script that fails to parse leaves the
 # test scene unloaded and Godot would otherwise idle until the CI job times out.
 set -uo pipefail
 
 GODOT_BIN="${GODOT_BIN:-godot}"
-MIN_ASSERTIONS="${1:-28}"
+MIN_ASSERTIONS="${1:-$(tr -d '[:space:]' < "$(dirname "$0")/min_assertions.txt")}"
 TEST_TIMEOUT="${TEST_TIMEOUT:-180}"
 LOG_FILE="$(mktemp)"
 trap 'rm -f "$LOG_FILE"' EXIT
