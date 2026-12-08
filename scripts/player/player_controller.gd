@@ -26,6 +26,9 @@ func _ready() -> void:
 	current_health = maximum_health
 	_publish_health()
 	EventBus.hud_refresh_requested.connect(_publish_health)
+	_apply_fov()
+	GameSettings.changed.connect(_apply_fov)
+	get_viewport().size_changed.connect(_apply_fov)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
@@ -34,9 +37,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		apply_look((event as InputEventMouseMotion).relative)
+		apply_look_radians((event as InputEventMouseMotion).relative * GameSettings.mouse_sensitivity)
 	elif event is InputEventMouseButton and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _apply_fov() -> void:
+	var camera := head.get_node_or_null("Camera3D") as Camera3D
+	if camera != null:
+		var size := get_viewport().get_visible_rect().size
+		camera.fov = FovMath.effective_vertical(GameSettings.vertical_fov, size.x / maxf(size.y, 1.0))
 
 
 func _publish_health() -> void:
@@ -49,8 +59,13 @@ func is_alive() -> bool:
 
 
 func apply_look(relative: Vector2) -> void:
-	rotate_y(-relative.x * MOUSE_SENSITIVITY)
-	head.rotate_x(-relative.y * MOUSE_SENSITIVITY)
+	apply_look_radians(relative * MOUSE_SENSITIVITY)
+
+
+## Rotation already converted to radians (touch look). Yaw on the body, pitch on the head, pitch clamped below.
+func apply_look_radians(delta: Vector2) -> void:
+	rotate_y(-delta.x)
+	head.rotate_x(-delta.y)
 	head.rotation.x = clampf(head.rotation.x, deg_to_rad(-88.0), deg_to_rad(88.0))
 
 
@@ -104,6 +119,8 @@ func take_damage(amount: float) -> void:
 
 	current_health = maxf(current_health - amount, 0.0)
 	_publish_health()
+	if is_in_group("player"):
+		EventBus.player_damaged.emit(amount)
 
 	if current_health <= 0.0:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

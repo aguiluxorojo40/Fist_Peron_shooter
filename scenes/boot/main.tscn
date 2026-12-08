@@ -1,18 +1,28 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=7 format=3]
 [ext_resource type="Script" path="res://scripts/core/game.gd" id="1_game"]
 [ext_resource type="PackedScene" path="res://scenes/levels/test_arena.tscn" id="2_arena"]
 [ext_resource type="PackedScene" path="res://scenes/ui/pause_overlay.tscn" id="3_pause"]
+[sub_resource type="ProceduralSkyMaterial" id="Sky_dusk"]
+sky_top_color = Color(0.12, 0.2, 0.36, 1)
+sky_horizon_color = Color(0.55, 0.44, 0.4, 1)
+ground_horizon_color = Color(0.2, 0.2, 0.24, 1)
+ground_bottom_color = Color(0.05, 0.06, 0.08, 1)
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("Sky_dusk")
 [sub_resource type="Environment" id="Environment_default"]
-background_mode = 1
-background_color = Color(0.035, 0.045, 0.065, 1)
+background_mode = 2
+sky = SubResource("Sky_main")
 ambient_light_source = 3
 ambient_light_color = Color(0.48, 0.54, 0.68, 1)
-ambient_light_energy = 0.35
+ambient_light_energy = 0.4
+fog_enabled = true
+fog_light_color = Color(0.32, 0.36, 0.46, 1)
+fog_density = 0.012
 [node name="Game" type="Node3D"]
 script = ExtResource("1_game")
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
 environment = SubResource("Environment_default")
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="."]
+[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." groups=["sun"]]
 rotation_degrees = Vector3(-55, -25, 0)
 light_energy = 1.2
 shadow_enabled = true

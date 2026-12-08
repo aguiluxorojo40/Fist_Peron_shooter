@@ -59,7 +59,7 @@ func get_session_id() -> String:
 
 
 ## Last `count` log lines (continues into the rotated backup when the current file is short).
-func get_recent_lines(count: int = 200) -> PackedStringArray:
+func get_recent_lines(count: int = 200, current_session_only: bool = false) -> PackedStringArray:
 	var lines := PackedStringArray()
 	_write_lock.lock()
 	for path in [BACKUP_LOG_FILE, LOG_FILE]:
@@ -67,6 +67,13 @@ func get_recent_lines(count: int = 200) -> PackedStringArray:
 			for line in FileAccess.get_file_as_string(path).split("\n", false):
 				lines.append(line)
 	_write_lock.unlock()
+	if current_session_only:
+		var current_lines := PackedStringArray()
+		for line in lines:
+			var parsed: Variant = JSON.parse_string(line)
+			if parsed is Dictionary and String(parsed.get("session_id", "")) == _session_id:
+				current_lines.append(line)
+		lines = current_lines
 	if count > 0 and lines.size() > count:
 		return lines.slice(lines.size() - count)
 	return lines
