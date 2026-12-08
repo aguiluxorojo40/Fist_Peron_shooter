@@ -3,19 +3,31 @@
 config_version=5
 [application]
 config/name="Fist Peron Shooter"
+config/version="0.1.0-dev"
+config/build_commit="unknown"
 run/main_scene="res://scenes/boot/main.tscn"
+config/quit_on_go_back=false
 config/features=PackedStringArray("4.7", "GL Compatibility")
 [autoload]
+LogService="*res://scripts/core/log_service.gd"
 EventBus="*res://scripts/core/event_bus.gd"
 GameState="*res://scripts/core/game_state.gd"
 SceneManager="*res://scripts/core/scene_manager.gd"
 SaveManager="*res://scripts/core/save_manager.gd"
+AppLifecycle="*res://scripts/core/app_lifecycle.gd"
+GameSettings="*res://scripts/core/game_settings.gd"
+PerfMonitor="*res://scripts/core/perf_monitor.gd"
+[debug]
+file_logging/enable_file_logging.android=true
 [display]
 window/size/viewport_width=1280
 window/size/viewport_height=720
 window/size/window_width_override=1280
 window/size/window_height_override=720
 window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+[input_devices]
+pointing/emulate_mouse_from_touch=false
 [input]
 move_forward={
 "deadzone": 0.2,

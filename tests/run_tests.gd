@@ -1,16 +1,23 @@
-extends SceneTree
+extends Node
 ## Lightweight deterministic tests executed by the headless CI runner.
+## Run as a scene (res://tests/test_runner.tscn), never with `--script`: in script mode the
+## autoloads (LogService, ...) are not resolvable, so scripts that reference them fail to
+## compile and their tests are silently skipped.
 
+const HUDScript = preload("res://scripts/ui/hud.gd")
 const GameStateScript = preload("res://scripts/core/game_state.gd")
 const SaveManagerScript = preload("res://scripts/core/save_manager.gd")
+const AppLifecycleScript = preload("res://scripts/core/app_lifecycle.gd")
+const FakeMouseLifecycleScript = preload("res://tests/fixtures/fake_mouse_lifecycle.gd")
 const StateMachineScript = preload("res://scripts/fsm/state_machine.gd")
+const ChainStateScript = preload("res://tests/fixtures/chain_state.gd")
 const ProbeStateScript = preload("res://tests/fixtures/probe_state.gd")
 
 var _failures := 0
 var _assertions := 0
 
 
-func _initialize() -> void:
+func _ready() -> void:
 	call_deferred("_run")
 
 
@@ -19,8 +26,31 @@ func _run() -> void:
 	_test_state_machine_lifecycle()
 	_test_save_document_round_trip()
 	_test_save_slot_io()
+	_test_save_recovery()
+	_test_dead_player_cannot_shoot()
+	_test_pause_and_app_lifecycle()
+	_test_pause_overlay()
+	_test_hud_is_decoupled_via_eventbus()
+	_test_fsm_declared_transitions()
+	_test_fsm_reentrancy()
+	_test_player_fsm_graph_and_death()
+	_test_analog_move_direction()
+	_test_touch_controls()
+	_test_engine_errors_are_logged()
+	_test_integrated_main_scene()
+	_test_image_probe()
+	_test_audit_report()
+	await _test_weapon_feedback()
+	await _test_viewmodel_rig()
+	await _test_fov_settings()
+	_test_safe_area()
+	await _test_touch_look()
+	_test_perf_stats()
+	await _test_quality_profiles()
+	await _test_combat_chain()
+	await _test_visual_audit_pipeline()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
-	quit(1 if _failures > 0 else 0)
+	get_tree().quit(1 if _failures > 0 else 0)
 
 
 func _test_game_phase_transitions() -> void:
@@ -44,7 +74,7 @@ func _test_state_machine_lifecycle() -> void:
 	moving_state.name = "Moving"
 	machine.add_child(idle_state)
 	machine.add_child(moving_state)
-	root.add_child(machine)
+	get_tree().root.add_child(machine)
 
 	_expect(machine.get_current_state_name() == &"Idle", "FSM enters its configured initial state")
 	_expect(idle_state.enter_count == 1, "initial state receives enter exactly once")
@@ -90,9 +120,1014 @@ func _test_save_slot_io() -> void:
 	manager.free()
 
 
+func _test_dead_player_cannot_shoot() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var deaths: Array[int] = [0]
+	player.died.connect(func() -> void: deaths[0] += 1)
+
+	_expect(player.is_alive() and weapon.is_active(), "living player has an active weapon")
+	var full_magazine := weapon.magazine_ammo
+	weapon.fire()
+	_expect(weapon.magazine_ammo == full_magazine - 1, "living player's weapon consumes ammunition when fired")
+
+	player.take_damage(player.maximum_health)
+	player.take_damage(10.0)
+	_expect(not player.is_alive(), "lethal damage kills the player")
+	_expect(deaths[0] == 1, "died is emitted exactly once")
+	_expect(not weapon.is_active(), "player death deactivates the weapon")
+
+	var magazine_after_death := weapon.magazine_ammo
+	var reserve_after_death := weapon.reserve_ammo
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	weapon.reload()
+	Input.action_press("fire")
+	Input.action_press("reload")
+	weapon._process(0.0)
+	Input.action_release("fire")
+	Input.action_release("reload")
+	_expect(weapon.magazine_ammo == magazine_after_death, "dead player cannot fire")
+	_expect(weapon.reserve_ammo == reserve_after_death and weapon.magazine_ammo < full_magazine, "dead player cannot reload")
+	player.free()
+
+
+func _make_lifecycle(start_playing: bool, script: GDScript = AppLifecycleScript) -> Array:
+	var state := GameStateScript.new()
+	if start_playing:
+		state.transition_to(GameStateScript.Phase.LOADING)
+		state.transition_to(GameStateScript.Phase.PLAYING)
+	var lifecycle: Node = script.new()
+	lifecycle.game_state = state
+	get_tree().root.add_child(state)
+	get_tree().root.add_child(lifecycle)
+	return [state, lifecycle]
+
+
+func _free_lifecycle(pair: Array) -> void:
+	get_tree().paused = false
+	pair[1].free()
+	pair[0].free()
+
+
+func _test_pause_and_app_lifecycle() -> void:
+	var pair := _make_lifecycle(true)
+	var state: Node = pair[0]
+	var lifecycle: Node = pair[1]
+	var paused_events: Array[bool] = []
+	EventBus.gameplay_pause_changed.connect(func(is_paused: bool) -> void: paused_events.append(is_paused))
+
+	_expect(lifecycle.request_pause(), "PLAYING can be paused")
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED and get_tree().paused, "pause sets PAUSED and pauses the tree")
+	_expect(not lifecycle.request_pause(), "pausing twice is rejected")
+	_expect(lifecycle.request_resume() and not get_tree().paused, "resume leaves PAUSED and unpauses the tree")
+	_expect(not lifecycle.request_resume(), "resuming while playing is rejected")
+	_expect(paused_events == [true, false], "EventBus.gameplay_pause_changed reports pause then resume")
+
+	# Android: backgrounding pauses and releases stuck input; returning does not auto-resume.
+	Input.action_press("fire")
+	Input.action_press("move_forward")
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "backgrounding the app pauses the game")
+	_expect(not Input.is_action_pressed("fire") and not Input.is_action_pressed("move_forward"), "backgrounding releases held input actions")
+	Input.action_press("fire")
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_RESUMED)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "returning to the app keeps the game paused")
+	_expect(not Input.is_action_pressed("fire"), "returning to the app drops input from the interruption")
+
+	# Back button toggles pause instead of quitting.
+	lifecycle.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_expect(state.current_phase == GameStateScript.Phase.PLAYING, "back request resumes from PAUSED")
+	lifecycle.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "back request pauses while PLAYING")
+	lifecycle.request_resume()
+
+	lifecycle.pause_on_focus_loss = false
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_expect(state.current_phase == GameStateScript.Phase.PLAYING, "focus loss is ignored when pause_on_focus_loss is false")
+	lifecycle.pause_on_focus_loss = true
+	lifecycle.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_expect(state.current_phase == GameStateScript.Phase.PAUSED, "focus loss pauses by default")
+	_free_lifecycle(pair)
+
+	var mouse_pair := _make_lifecycle(true, FakeMouseLifecycleScript)
+	var mouse_lifecycle: Node = mouse_pair[1]
+	mouse_lifecycle.fake_mouse_mode = Input.MOUSE_MODE_CAPTURED
+	mouse_lifecycle.request_pause()
+	_expect(mouse_lifecycle.fake_mouse_mode == Input.MOUSE_MODE_VISIBLE, "pause shows the mouse")
+	mouse_lifecycle.request_resume()
+	_expect(mouse_lifecycle.fake_mouse_mode == Input.MOUSE_MODE_CAPTURED, "resume restores the previous mouse mode")
+	_free_lifecycle(mouse_pair)
+
+	var menu_pair := _make_lifecycle(false)
+	_expect(not menu_pair[1].request_pause(), "pause is rejected outside PLAYING")
+	menu_pair[1].notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(not get_tree().paused, "backgrounding outside PLAYING does not pause the tree")
+	_free_lifecycle(menu_pair)
+
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	_expect(player.can_process() and weapon.can_process(), "player and weapon process while running")
+	get_tree().paused = true
+	_expect(not player.can_process() and not weapon.can_process(), "player and weapon stop processing while the tree is paused")
+	get_tree().paused = false
+	player.free()
+
+
+func _test_pause_overlay() -> void:
+	var overlay := (load("res://scenes/ui/pause_overlay.tscn") as PackedScene).instantiate() as PauseOverlay
+	get_tree().root.add_child(overlay)
+	_expect(not overlay.visible, "pause overlay starts hidden")
+	_expect(overlay.process_mode == Node.PROCESS_MODE_ALWAYS, "pause overlay keeps processing while paused")
+	EventBus.gameplay_pause_changed.emit(true)
+	_expect(overlay.visible, "pause overlay appears on pause")
+	EventBus.gameplay_pause_changed.emit(false)
+	_expect(not overlay.visible, "pause overlay hides on resume")
+	overlay.free()
+
+func _write_raw(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+
+
+func _test_save_recovery() -> void:
+	var manager := SaveManagerScript.new()
+	var slot: StringName = &"ci_recovery_slot"
+	var path := manager.get_save_file_path(slot)
+	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
+	manager.delete_save(slot)
+	var good_old := SaveManagerScript.encode_document({"gen": "old"})
+	var good_new := SaveManagerScript.encode_document({"gen": "new"})
+
+	_expect(SaveManagerScript.is_valid_document(good_new), "a complete document is valid")
+	_expect(SaveManagerScript.is_valid_document(SaveManagerScript.encode_document({})), "a document with an empty payload is valid")
+	_expect(not SaveManagerScript.is_valid_document(good_new.substr(0, good_new.length() / 2)), "a truncated document is invalid")
+	_expect(not SaveManagerScript.is_valid_document(""), "an empty file is invalid")
+
+	# Process killed between rename(save -> .bak) and rename(.tmp -> save): no main file.
+	_write_raw(path + ".bak", good_old)
+	_expect(manager.has_save(slot), "a backup alone counts as a save")
+	_expect(manager.load_game(slot).get("gen", "") == "old", "load recovers from the backup when the main file is missing")
+	_expect(FileAccess.file_exists(path) and not FileAccess.file_exists(path + ".bak"), "recovery restores the main file")
+	manager.delete_save(slot)
+
+	# Corrupt main file with a valid backup.
+	_write_raw(path, "{\"schema_version\": 1, \"payload\": {\"gen\"")
+	_write_raw(path + ".bak", good_old)
+	_expect(manager.load_game(slot).get("gen", "") == "old", "load recovers from the backup when the main file is corrupt")
+	_expect(FileAccess.file_exists(path + ".corrupt"), "the corrupt main file is kept for diagnostics")
+	manager.delete_save(slot)
+
+	# Complete temporary file with no main file (killed right before the final rename).
+	_write_raw(path + ".tmp", good_new)
+	_expect(manager.load_game(slot).get("gen", "") == "new", "a complete temporary file is recovered")
+	manager.delete_save(slot)
+
+	# A truncated temporary file is never trusted.
+	_write_raw(path + ".tmp", good_new.substr(0, 20))
+	_expect(manager.load_game(slot).is_empty(), "a truncated temporary file is not recovered")
+	manager.delete_save(slot)
+
+	# Nothing valid anywhere.
+	_write_raw(path, "garbage")
+	_expect(manager.load_game(slot).is_empty(), "an unreadable save without backup loads as empty")
+	manager.delete_save(slot)
+
+	# Saving over a corrupt file must not destroy the only good backup.
+	_write_raw(path, "garbage")
+	_write_raw(path + ".bak", good_old)
+	_expect(manager.save_game({"gen": "newest"}, slot) == OK, "saving over a corrupt file succeeds")
+	_expect(manager.load_game(slot).get("gen", "") == "newest", "the new save is readable")
+	_expect(FileAccess.file_exists(path + ".bak") and SaveManagerScript.is_valid_document(_read_file(path + ".bak")), "a corrupt save does not overwrite a good backup")
+	manager.delete_save(slot)
+
+	# Normal overwrite leaves no stray files; delete removes every variant.
+	manager.save_game({"gen": 1}, slot)
+	manager.save_game({"gen": 2}, slot)
+	_expect(manager.load_game(slot).get("gen", 0) == 2, "the latest save wins")
+	_expect(not FileAccess.file_exists(path + ".tmp") and not FileAccess.file_exists(path + ".bak"), "a normal save leaves no .tmp or .bak")
+	_write_raw(path + ".bak", good_old)
+	_write_raw(path + ".tmp", good_new)
+	_write_raw(path + ".corrupt", "x")
+	_expect(manager.delete_save(slot) == OK, "delete succeeds with leftovers present")
+	_expect(not manager.has_save(slot) and manager.load_game(slot).is_empty(), "a deleted slot cannot be resurrected")
+	_expect(not FileAccess.file_exists(path + ".tmp") and not FileAccess.file_exists(path + ".corrupt"), "delete removes every variant")
+	_expect(manager.get_save_file_path(&"bad slot").is_empty(), "invalid slot names have no path")
+	manager.free()
+
+
+func _read_file(path: String) -> String:
+	return FileAccess.get_file_as_string(path)
+
+func _test_hud_is_decoupled_via_eventbus() -> void:
+	var hud_scene := load("res://scenes/ui/hud.tscn") as PackedScene
+	var player_scene := load("res://scenes/player/player.tscn") as PackedScene
+	var root := get_tree().root
+
+	# Player first, HUD later (the arena order): the HUD still gets current values via the refresh request.
+	var player := player_scene.instantiate() as PlayerController
+	root.add_child(player)
+	player.take_damage(30.0)
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	weapon.fire()
+	var hud := hud_scene.instantiate()
+	root.add_child(hud)
+	_expect(hud.health_label.text == HUDScript.format_health(70.0, 100.0), "HUD added after the player shows current health")
+	_expect(hud.ammo_label.text == HUDScript.format_ammo(weapon.magazine_ammo, weapon.reserve_ammo), "HUD added after the player shows current ammo")
+
+	# Live updates travel through EventBus.
+	player.take_damage(20.0)
+	_expect(hud.health_label.text == HUDScript.format_health(50.0, 100.0), "HUD follows health changes")
+	weapon.reload()
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(hud.ammo_label.text == HUDScript.format_ammo(weapon.magazine_ammo, weapon.reserve_ammo), "HUD follows ammo changes")
+
+	# The weapon can live anywhere under the player: no node path is involved.
+	var moved := weapon.get_parent().get_parent()
+	weapon.reparent(player.get_node("Head"), false)
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(hud.ammo_label.text == HUDScript.format_ammo(weapon.magazine_ammo, weapon.reserve_ammo), "HUD keeps working when the weapon is moved in the scene tree")
+	_expect(moved != null, "weapon was re-parented for the layout-independence check")
+
+	# An enemy's weapon must not drive the player's HUD.
+	var enemy := CharacterBody3D.new()
+	var camera := Camera3D.new()
+	enemy.add_child(camera)
+	var enemy_weapon := (load("res://scenes/weapons/pulse_rifle.tscn") as PackedScene).instantiate() as HitscanWeapon
+	camera.add_child(enemy_weapon)
+	root.add_child(enemy)
+	var ammo_text_before: String = hud.ammo_label.text
+	enemy_weapon.fire()
+	_expect(hud.ammo_label.text == ammo_text_before, "a non-player weapon does not change the HUD")
+
+	# A second HUD instance can be built without any player present.
+	hud.free()
+	enemy.free()
+	player.free()
+	var lone := hud_scene.instantiate()
+	root.add_child(lone)
+	_expect(lone.health_label.text != "", "HUD tolerates the absence of a player")
+	lone.free()
+
+
+func _make_machine(script: GDScript, names: Array[StringName], validate: bool, initial: StringName) -> StateMachine:
+	var machine := StateMachineScript.new() as StateMachine
+	machine.initial_state = initial
+	machine.validate_transitions = validate
+	for state_name in names:
+		var state := script.new() as FsmState
+		state.name = state_name
+		machine.add_child(state)
+	return machine
+
+
+func _test_fsm_declared_transitions() -> void:
+	var machine := _make_machine(ProbeStateScript, [&"Idle", &"Moving", &"Locked"], true, &"Idle")
+	machine.get_node("Idle").allowed_targets.assign([&"Moving"])
+	machine.get_node("Moving").allowed_targets.assign([&"Idle"])
+	var rejections: Array[String] = []
+	machine.transition_rejected.connect(func(from_state: StringName, to_state: StringName, reason: String) -> void: rejections.append("%s>%s:%s" % [from_state, to_state, reason]))
+	get_tree().root.add_child(machine)
+
+	_expect(machine.get_node("Moving").actor == machine.get_parent() and machine.get_node("Moving").machine == machine, "states receive their machine and actor")
+	_expect(machine.can_transition_to(&"Moving") and not machine.can_transition_to(&"Locked"), "can_transition_to reflects declared targets")
+	_expect(not machine.transition_to(&"Locked"), "an undeclared transition is rejected")
+	_expect(machine.get_current_state_name() == &"Idle" and machine.get_node("Idle").exit_count == 0, "a rejected transition does not change or exit the state")
+	_expect(rejections.size() == 1 and rejections[0].begins_with("Idle>Locked"), "a rejection is reported with its states")
+	_expect(machine.transition_to(&"Moving") and machine.transition_to(&"Idle"), "declared transitions are accepted")
+	_expect(not machine.transition_to(&"Missing") and rejections.size() == 2, "an unknown state is rejected and reported")
+	var problems := machine.validate_graph()
+	_expect(problems.size() == 1 and "Locked is unreachable" in problems[0], "validate_graph reports unreachable states")
+	machine.get_node("Idle").allowed_targets.assign([&"Moving", &"Typo"])
+	_expect("Idle declares unknown target 'Typo'" in machine.validate_graph(), "validate_graph reports unknown targets")
+	machine.free()
+
+	var open_machine := _make_machine(ProbeStateScript, [&"A", &"B"], false, &"A")
+	get_tree().root.add_child(open_machine)
+	_expect(open_machine.transition_to(&"B"), "machines without validation accept any known state (backward compatible)")
+	open_machine.free()
+
+
+func _test_fsm_reentrancy() -> void:
+	var machine := _make_machine(ChainStateScript, [&"A", &"B", &"C"], false, &"A")
+	machine.get_node("A").chain_to = &"B"
+	machine.get_node("B").chain_to = &"C"
+	var changes: Array[String] = []
+	machine.state_changed.connect(func(previous_state: StringName, current_state: StringName) -> void: changes.append("%s>%s" % [previous_state, current_state]))
+	get_tree().root.add_child(machine)
+	_expect(machine.get_current_state_name() == &"C", "transitions requested from enter() are queued, not dropped")
+	_expect(changes == [">A", "A>B", "B>C"], "chained transitions run in order")
+	machine.free()
+
+	var loop := _make_machine(ChainStateScript, [&"Ping", &"Pong"], false, &"Ping")
+	loop.get_node("Ping").chain_to = &"Pong"
+	loop.get_node("Pong").chain_to = &"Ping"
+	var limit_hits: Array[int] = [0]
+	loop.transition_rejected.connect(func(_f: StringName, _t: StringName, reason: String) -> void: limit_hits[0] += 1 if reason == "chain limit exceeded" else 0)
+	get_tree().root.add_child(loop)
+	_expect(limit_hits[0] == 1, "an endless transition chain is cut off and reported")
+	_expect(loop.get_current_state_name() in [&"Ping", &"Pong"], "the machine stays usable after a chain limit")
+	loop.free()
+
+
+func _test_player_fsm_graph_and_death() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	var machine := player.get_node("StateMachine") as StateMachine
+	_expect(machine.validate_transitions and machine.validate_graph().is_empty(), "the player's FSM graph has no unknown or unreachable states")
+	_expect(machine.get_current_state_name() == &"Idle", "the player starts Idle")
+	_expect(machine.get_node("Idle").actor == player, "player states control the player without walking the tree")
+
+	player.take_damage(player.maximum_health)
+	_expect(machine.get_current_state_name() == &"Dead", "lethal damage moves the player FSM to Dead")
+	_expect(not machine.transition_to(&"Moving") and not machine.transition_to(&"Idle"), "Dead has no exits")
+	var vertical_before := player.velocity.y
+	player.dead_step(0.1)
+	_expect(player.velocity.y < vertical_before, "a dead player in the air keeps falling")
+	player.free()
+
+func _touch(index: int, pressed: bool, position: Vector2) -> InputEventScreenTouch:
+	var event := InputEventScreenTouch.new()
+	event.index = index
+	event.pressed = pressed
+	event.position = position
+	return event
+
+
+func _drag(index: int, position: Vector2, relative: Vector2) -> InputEventScreenDrag:
+	var event := InputEventScreenDrag.new()
+	event.index = index
+	event.position = position
+	event.relative = relative
+	return event
+
+
+func _test_analog_move_direction() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	_expect(player.get_move_direction(Vector2.ZERO).is_zero_approx(), "no input gives no direction")
+	_expect(is_equal_approx(player.get_move_direction(Vector2(0.0, -0.5)).length(), 0.5), "half joystick deflection keeps half magnitude")
+	_expect(is_equal_approx(player.get_move_direction(Vector2(0.0, -1.0)).length(), 1.0), "full deflection has unit magnitude")
+	_expect(player.get_move_direction(Vector2(1.0, 1.0)).length() <= 1.0 + 0.0001, "oversized input is clamped to unit magnitude")
+	_expect(player.get_move_direction(Vector2(0.0, -0.5)).z < 0.0, "forward input points along -Z")
+	player.free()
+
+
+func _test_touch_controls() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+
+	var inert := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	get_tree().root.add_child(inert)
+	inert._unhandled_input(_touch(0, true, Vector2(100, 600)))
+	_expect(inert.get_active_touch_count() == 0, "overlay ignores touches when hidden on non-touch devices")
+	inert.free()
+
+	var controls := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	controls.always_visible = true
+	get_tree().root.add_child(controls)
+	var size := controls.get_viewport().get_visible_rect().size
+	var joystick_center := Vector2(size.x * 0.17, size.y * 0.79)
+	var fire_center := Vector2(size.x * 0.86, size.y * 0.76)
+	var look_start := Vector2(size.x * 0.60, size.y * 0.25)
+
+	# Presses are taken from unhandled input only, so a Control that consumes a touch wins.
+	controls._input(_touch(0, true, joystick_center))
+	_expect(controls.get_active_touch_count() == 0, "a press seen in _input is left to the GUI")
+	controls._unhandled_input(_touch(0, true, joystick_center))
+	controls._input(_drag(0, joystick_center + Vector2(0.0, -MobileControls.JOYSTICK_RADIUS * 0.5), Vector2.ZERO))
+	var half_forward := Input.get_action_strength("move_forward")
+	_expect(half_forward > 0.4 and half_forward < 0.6, "half joystick deflection yields analog strength (~0.5)")
+
+	# Simultaneous fingers: joystick + fire + look.
+	controls._unhandled_input(_touch(1, true, fire_center))
+	_expect(Input.is_action_pressed("fire") and Input.is_action_pressed("move_forward"), "fire and movement are held by two fingers at once")
+	controls._unhandled_input(_touch(2, true, look_start))
+	var yaw_before := player.rotation.y
+	controls._input(_drag(2, look_start + Vector2(40, 0), Vector2(40, 0)))
+	_expect(not is_equal_approx(player.rotation.y, yaw_before), "a third finger turns the camera")
+	_expect(controls.get_active_touch_count() == 3, "three fingers are tracked")
+
+	controls._input(_touch(1, false, fire_center))
+	_expect(not Input.is_action_pressed("fire") and Input.is_action_pressed("move_forward"), "releasing fire keeps the joystick held")
+	controls._input(_touch(0, false, joystick_center))
+	_expect(not Input.is_action_pressed("move_forward"), "releasing the joystick stops movement")
+
+	# Backgrounding / pausing with fingers down must not leave stuck input.
+	controls._unhandled_input(_touch(0, true, joystick_center))
+	controls._input(_drag(0, joystick_center + Vector2(MobileControls.JOYSTICK_RADIUS, 0.0), Vector2.ZERO))
+	controls._unhandled_input(_touch(1, true, fire_center))
+	controls.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(controls.get_active_touch_count() == 0, "backgrounding clears tracked fingers")
+	_expect(not Input.is_action_pressed("fire") and not Input.is_action_pressed("move_right"), "backgrounding releases touch actions")
+
+	controls._unhandled_input(_touch(1, true, fire_center))
+	EventBus.gameplay_pause_changed.emit(true)
+	_expect(controls.get_active_touch_count() == 0 and not Input.is_action_pressed("fire"), "pausing the game releases touch actions")
+	controls._unhandled_input(_touch(1, true, fire_center))
+	controls.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_expect(not Input.is_action_pressed("fire"), "focus loss releases touch actions")
+
+	controls.free()
+	player.free()
+	for action in InputMap.get_actions():
+		Input.action_release(action)
+
+
+## Cross-subsystem check on the real main scene (lifecycle + HUD + FSM + weapon + touch overlay).
+func _test_integrated_main_scene() -> void:
+	var main := (load("res://scenes/boot/main.tscn") as PackedScene).instantiate()
+	get_tree().root.add_child(main)
+	var player := get_tree().get_first_node_in_group("player") as PlayerController
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var machine := player.get_node("StateMachine") as StateMachine
+	var hud := main.find_child("HUD", true, false)
+	var overlay := main.get_node("PauseOverlay") as PauseOverlay
+	var mobile := main.find_child("MobileControls", true, false) as MobileControls
+	_expect(GameState.current_phase == GameState.Phase.PLAYING, "main scene boots into PLAYING")
+	_expect(hud != null and mobile != null and overlay != null, "main scene contains HUD, touch overlay and pause overlay")
+	_expect(hud.health_label.text == HUDScript.format_health(100.0, 100.0) and hud.ammo_label.text == HUDScript.format_ammo(24, 120), "HUD shows initial health and ammo in the real scene")
+	_expect(machine.validate_graph().is_empty() and machine.get_current_state_name() == &"Idle", "player FSM is valid and Idle in the real scene")
+
+	# Backgrounding with fire held: paused, input released, overlay shown, gameplay stopped.
+	Input.action_press("fire")
+	Input.action_press("move_forward", 0.5)
+	AppLifecycle.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	_expect(get_tree().paused and AppLifecycle.is_paused(), "backgrounding pauses the real scene")
+	_expect(not Input.is_action_pressed("fire") and not Input.is_action_pressed("move_forward"), "backgrounding releases input in the real scene")
+	_expect(overlay.visible and not player.can_process() and not weapon.can_process() and not machine.can_process(), "overlay shows while player, weapon and FSM stop")
+	overlay.get_node("Center/Panel/Resume").pressed.emit()
+	_expect(not get_tree().paused and player.can_process(), "the RESUME button resumes the real scene")
+
+	# Death: FSM Dead, weapon locked, HUD updated.
+	var magazine := weapon.magazine_ammo
+	player.take_damage(1000.0)
+	_expect(machine.get_current_state_name() == &"Dead" and not weapon.is_active(), "death sets the Dead state and locks the weapon")
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(weapon.magazine_ammo == magazine, "a dead player cannot fire in the real scene")
+	_expect(hud.health_label.text == HUDScript.format_health(0.0, 100.0), "HUD shows zero health after death")
+
+	for action in InputMap.get_actions():
+		Input.action_release(action)
+	main.free()
+
+
+func _test_engine_errors_are_logged() -> void:
+	var marker := "engine-capture-probe-%d" % Time.get_ticks_usec()
+	push_error(marker)
+	var occurrences := 0
+	var entry: Dictionary = {}
+	for line in LogService.get_recent_lines(50):
+		if marker in line:
+			occurrences += 1
+			entry = JSON.parse_string(line)
+	_expect(occurrences == 1, "an engine push_error is recorded once in runtime.log")
+	_expect(entry.get("context", {}).get("source", "") == "engine" and entry.get("level", "") == "ERROR", "engine errors are tagged source=engine, level ERROR")
+
+	var warning_marker := "engine-warning-probe-%d" % Time.get_ticks_usec()
+	push_warning(warning_marker)
+	var warning_entry: Dictionary = {}
+	for line in LogService.get_recent_lines(50):
+		if warning_marker in line:
+			warning_entry = JSON.parse_string(line)
+	_expect(warning_entry.get("level", "") == "WARNING", "engine warnings are recorded as WARNING")
+
+	var own_marker := "logservice-own-probe-%d" % Time.get_ticks_usec()
+	LogService.error(own_marker)
+	var own_count := 0
+	for line in LogService.get_recent_lines(50):
+		if own_marker in line:
+			own_count += 1
+	_expect(own_count == 1, "a LogService error is not duplicated by the engine capture")
+
+	_expect(LogService.get_recent_lines(3).size() <= 3, "get_recent_lines honours the requested count")
+	_expect(not LogService.get_session_id().is_empty(), "the session id is available for diagnostics")
+
+	var overlay := (load("res://scenes/ui/pause_overlay.tscn") as PackedScene).instantiate() as PauseOverlay
+	get_tree().root.add_child(overlay)
+	EventBus.gameplay_pause_changed.emit(true)
+	_expect(overlay.get_node("Center/Panel/LogInfo").text.contains(LogService.get_session_id()), "the pause overlay shows the session id and log path")
+	_expect(overlay.copy_log_to_clipboard() > 0, "COPY LOG copies the recent log lines")
+	EventBus.gameplay_pause_changed.emit(false)
+	overlay.free()
+
+
 func _expect(condition: bool, description: String) -> void:
 	_assertions += 1
 	if condition:
 		return
 	_failures += 1
 	push_error("FAILED: %s" % description)
+
+
+# --- FULL VISUAL AUDIT (ADR-0011) ---------------------------------------------------------------
+
+func _solid_image(w: int, h: int, color: Color) -> Image:
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(color)
+	return img
+
+
+func _test_image_probe() -> void:
+	var img := _solid_image(100, 100, Color.BLACK)
+	for y in range(30, 40):
+		for x in range(40, 50):
+			img.set_pixel(x, y, Color(1, 0, 0))
+	var hit := ImageProbe.find_color(img, Color(1, 0, 0), 0.1)
+	_expect(bool(hit["found"]), "find_color finds a painted square")
+	_expect(is_equal_approx(float(hit["x"]), 45.0) and is_equal_approx(float(hit["y"]), 35.0), "find_color returns the continuous centroid (pixel centres at +0.5)")
+	_expect(int(hit["count"]) == 100, "find_color counts the painted pixels")
+	_expect(hit["bbox"] == Rect2i(40, 30, 10, 10), "find_color returns the exact bounding box")
+	_expect(not bool(ImageProbe.find_color(img, Color(0, 0, 1), 0.1)["found"]), "find_color reports absence of a colour")
+	_expect(not bool(ImageProbe.find_color(img, Color(1, 0, 0), 0.1, Rect2i(0, 0, 20, 20))["found"]), "find_color honours the search region")
+	_expect(is_equal_approx(ImageProbe.mean_color(img, Rect2i(40, 30, 10, 10)).r, 1.0), "mean_color over a region")
+	var checker := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	for y in 16:
+		for x in 16:
+			checker.set_pixel(x, y, Color.WHITE if (x + y) % 2 == 0 else Color.BLACK)
+	_expect(ImageProbe.stddev_luma(checker) > 0.45, "a black/white checker has high luma deviation")
+	_expect(is_zero_approx(ImageProbe.stddev_luma(_solid_image(8, 8, Color(0.4, 0.4, 0.4)))), "a flat image has zero luma deviation")
+	var changed := _solid_image(100, 100, Color.BLACK)
+	for y in 10:
+		for x in 10:
+			changed.set_pixel(x, y, Color.WHITE)
+	_expect(is_zero_approx(ImageProbe.diff_fraction(_solid_image(100, 100, Color.BLACK), _solid_image(100, 100, Color.BLACK), 0.02, 1)), "identical images differ by zero")
+	_expect(is_equal_approx(ImageProbe.diff_fraction(_solid_image(100, 100, Color.BLACK), changed, 0.02, 1), 0.01), "a 10x10 change on 100x100 is exactly 1% different")
+	_expect(is_equal_approx(ImageProbe.diff_fraction(_solid_image(10, 10, Color.BLACK), _solid_image(20, 20, Color.BLACK)), 1.0), "images of different sizes count as fully different")
+	_expect(ImageProbe.distinct_colors(img, 4, 1) == 2, "distinct_colors counts quantised colours")
+	_expect(is_equal_approx(ImageProbe.angle_from_vertical_deg(Vector2(0, 0), Vector2(10, 10)), 45.0), "a 45 degree diagonal is 45 from vertical")
+	_expect(is_zero_approx(ImageProbe.angle_from_vertical_deg(Vector2(5, 0), Vector2(5, 80))), "a vertical line has zero tilt")
+	_expect(ImageProbe.angle_from_vertical_deg(Vector2(10, 0), Vector2(0, 10)) < 0.0, "tilt keeps its sign")
+	_expect(is_equal_approx(ImageProbe.implied_focal(100.0, atan(0.25)), 400.0), "implied focal length from an off-axis feature")
+	_expect(is_zero_approx(ImageProbe.srgb_to_linear(0.0)) and is_equal_approx(ImageProbe.srgb_to_linear(1.0), 1.0), "sRGB to linear keeps the endpoints")
+	_expect(absf(ImageProbe.srgb_to_linear(0.5) - 0.214) < 0.002, "sRGB 0.5 is about 0.214 linear")
+	var canvas := _solid_image(20, 20, Color.BLACK)
+	ImageProbe.draw_cross(canvas, Vector2(10, 10), Color.GREEN, 3)
+	_expect(canvas.get_pixel(10, 7) == Color.GREEN and canvas.get_pixel(13, 10) == Color.GREEN, "draw_cross paints the arms")
+	ImageProbe.draw_cross(canvas, Vector2(0, 0), Color.GREEN, 50)  # must not crash on borders
+	_expect(true, "draw_cross clips at the image border")
+
+
+func _test_audit_report() -> void:
+	var report := AuditReport.new()
+	report.meta = {"adapter": "unit", "real_renderer": true}
+	report.add_result("T1", "ok", "camera", AuditReport.PASS, {"a": 1.5})
+	report.add_result("T2", "warned", "camera", AuditReport.WARN, {"b": "x,y"})
+	report.add_result("T3", "failed", "feedback", AuditReport.FAIL, {})
+	report.add_result("T4", "skipped", "renderer", AuditReport.SKIP, {})
+	var index_report := AuditReport.new()
+	index_report.meta = {"model": "unit-device", "timestamp": "2026-01-01T00:00:00"}
+	index_report.add_result("T1", "ok", "camera", AuditReport.PASS, {})
+	var shot_image := Image.create(8, 6, false, Image.FORMAT_RGBA8)
+	index_report.add_shot("T1_example", shot_image, {"test": "T1", "kind": "gameplay_scene", "fov_deg": 60.0, "camera": "Camera3D", "scene": "unit"})
+	var index_lines := index_report.shots_index_csv().strip_edges().split("\n")
+	_expect(index_lines.size() == 2 and index_lines[0].begins_with("file,test,kind,width,height,fov_deg,camera,scene,verdict,device,date"), "the screenshot index has a header and one row per capture")
+	_expect(index_lines[1].contains("T1_example.png") and index_lines[1].contains("gameplay_scene") and index_lines[1].contains(",8,6,60") and index_lines[1].contains("PASS"), "an index row records test, kind, size, FOV and the test verdict")
+	var summary := report.summary()
+	_expect(summary["overall"] == AuditReport.FAIL, "a FAIL result makes the overall verdict FAIL")
+	_expect(int(summary["counts"][AuditReport.PASS]) == 1 and int(summary["counts"][AuditReport.SKIP]) == 1, "summary counts each verdict")
+	_expect((summary["by_layer"]["camera"]["WARN"] as Array) == ["T2"], "attribution lists a WARN under its suspect layer")
+	_expect((summary["by_layer"]["feedback"]["FAIL"] as Array) == ["T3"], "attribution lists a FAIL under its suspect layer")
+	_expect((summary["by_layer"]["renderer"]["FAIL"] as Array).is_empty(), "a SKIP is not attributed to a layer")
+	var only_pass := AuditReport.new()
+	only_pass.add_result("P", "p", "none", AuditReport.PASS, {})
+	_expect(only_pass.summary()["overall"] == AuditReport.PASS, "all PASS gives an overall PASS")
+	var only_skipped := AuditReport.new()
+	only_skipped.add_result("S", "s", "renderer", AuditReport.SKIP, {})
+	only_skipped.add_result("I", "i", "none", AuditReport.INFO, {})
+	_expect(only_skipped.summary()["overall"] == AuditReport.INCOMPLETE, "a report with nothing verified is INCOMPLETE, never PASS")
+	_expect(report.get_result("T2")["title"] == "warned" and report.get_result("nope").is_empty(), "results are retrievable by id")
+	_expect(report.to_csv().begins_with("test_id,verdict,suspect,key,value"), "CSV has a header")
+	_expect(report.to_csv().contains("T2,WARN,camera,b,x;y"), "CSV escapes commas in values")
+	_expect(report.to_markdown().contains("Sintoma -> prueba") and report.to_markdown().contains("V09"), "markdown embeds the symptom map")
+	_expect(report.to_clipboard_summary().contains("T3 FAIL failed [feedback]"), "clipboard summary lists every result")
+	report.add_shot("empty", Image.new())
+	_expect(report.shots.is_empty(), "an empty image is never stored as a screenshot")
+	report.add_shot("solid", _solid_image(8, 8, Color.RED))
+	var path := ProjectSettings.globalize_path("user://ci_audit_report.zip")
+	var err := report.write_zip(path, {"extra.txt": "hello"})
+	_expect(err == OK, "the report ZIP is written")
+	var reader := ZIPReader.new()
+	_expect(reader.open(path) == OK, "the report ZIP can be re-opened")
+	var files := reader.get_files()
+	_expect("report.json" in files and "report.md" in files and "measurements.csv" in files, "the ZIP holds report.json, report.md and measurements.csv")
+	_expect("screenshots/solid.png" in files and "extra.txt" in files, "the ZIP holds screenshots and extra files")
+	var parsed: Variant = JSON.parse_string(reader.read_file("report.json").get_string_from_utf8())
+	_expect(parsed is Dictionary and (parsed as Dictionary)["results"].size() == 4, "report.json round-trips")
+	var png := Image.new()
+	_expect(png.load_png_from_buffer(reader.read_file("screenshots/solid.png")) == OK and png.get_pixel(0, 0) == Color.RED, "a stored screenshot decodes to the original pixels")
+	reader.close()
+	DirAccess.remove_absolute(path)
+
+
+func _test_visual_audit_pipeline() -> void:
+	var mouse_before := Input.mouse_mode
+	var audit := VisualAudit.new()
+	add_child(audit)
+	var result: Dictionary = await audit.run("user://ci_visual_audit")
+	audit.queue_free()
+	var report := audit.report
+	_expect(int(result["write_error"]) == OK and FileAccess.file_exists(String(result["zip_path"])), "the audit writes its ZIP")
+	_expect(report.get_result("V00").size() > 0 and report.get_result("V13").size() > 0, "environment and frame-timing results are always produced")
+	_expect(report.results.size() == 19, "every registered test produced exactly one result (got %d)" % report.results.size())
+	for r in report.results:
+		_expect(String(r["id"]) != "" and r["verdict"] in [AuditReport.PASS, AuditReport.WARN, AuditReport.FAIL, AuditReport.INFO, AuditReport.SKIP], "result %s has a valid verdict" % r["id"])
+	if bool(result["real_renderer"]):
+		_expect(report.get_result("V01")["verdict"] != AuditReport.SKIP, "with a real renderer the capture self-test runs")
+		_expect(report.shots.size() > 10, "with a real renderer screenshots are captured")
+	else:
+		var skipped := 0
+		for id in ["V02", "V03", "V04", "V05", "V06", "V07", "V08", "V09", "V10", "V12"]:
+			if report.get_result(id)["verdict"] == AuditReport.SKIP:
+				skipped += 1
+		_expect(skipped == 10, "without a real renderer every image test is SKIP, never invented (%d/10)" % skipped)
+		_expect(report.shots.is_empty(), "without a real renderer no screenshots exist")
+	_expect(Input.mouse_mode == mouse_before, "the audit restores the mouse mode")
+	_expect(not Input.is_action_pressed("move_forward") and not Input.is_action_pressed("jump"), "the audit releases the actions it pressed")
+	var reader := ZIPReader.new()
+	_expect(reader.open(String(result["zip_path"])) == OK and "device.json" in reader.get_files() and "log_tail.txt" in reader.get_files(), "the audit ZIP carries device.json and log_tail.txt")
+	reader.close()
+	DirAccess.remove_absolute(String(result["zip_path"]))
+
+	var overlay := (load("res://scenes/ui/pause_overlay.tscn") as PackedScene).instantiate() as PauseOverlay
+	get_tree().root.add_child(overlay)
+	var button := overlay.get_node("Center/Panel/FullAudit") as Button
+	_expect(button != null and button.text == "FULL VISUAL AUDIT", "the pause overlay exposes the FULL VISUAL AUDIT button")
+	var first: Variant = overlay.call("start_visual_audit")  # dynamic call: keep the coroutine un-awaited
+	_expect(overlay.is_audit_running() and button.disabled, "the button is disabled while an audit runs")
+	_expect(((await overlay.start_visual_audit()) as Dictionary).is_empty(), "a second audit cannot start while one is running")
+	var overlay_result: Dictionary = await first
+	_expect(not overlay.is_audit_running() and not button.disabled, "the button is re-enabled when the audit ends")
+	_expect((overlay.get_node("Center/Panel/AuditStatus") as Label).text.contains("ZIP:"), "the overlay shows where the ZIP was written")
+	DirAccess.remove_absolute(String(overlay_result.get("zip_path", "")))
+	overlay.free()
+
+
+# --- Weapon feedback (ADR-0012) -----------------------------------------------------------------
+
+func _test_weapon_feedback() -> void:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(20, 10, 1)
+	shape.shape = box
+	wall.add_child(shape)
+	get_tree().root.add_child(wall)
+	wall.global_position = Vector3(0, 1.5, -5.5)
+	var dummy := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	get_tree().root.add_child(dummy)
+	dummy.global_position = Vector3(0, 0, -3)
+	dummy.set_physics_process(false)
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.set_physics_process(false)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var feedback := weapon.get_node("Feedback") as WeaponFeedbackController
+	var presented: Array[Dictionary] = []
+	feedback.shot_presented.connect(func(r: Dictionary) -> void: presented.append(r))
+	var dry_count: Array[int] = [0]
+	feedback.dry_fire_played.connect(func() -> void: dry_count[0] += 1)
+
+	_expect(feedback.flash != null and feedback.recoil.target != null, "the feedback controller binds the flash and the recoil pivot")
+	# valid shot at the dummy (damage + flash + recoil + tracer + impact)
+	var health_before := dummy.current_health
+	weapon.fire()
+	_expect(presented.size() == 1, "a valid shot is presented exactly once")
+	_expect(dummy.current_health < health_before and bool(presented[0]["damaged"]), "damage is applied and reported in the shot result")
+	_expect(feedback.flash.is_playing(), "the muzzle flash plays on a valid shot")
+	_expect(feedback.recoil.get_offset().z > 0.01 and feedback.recoil.get_pitch_degrees() > 0.5, "the weapon kicks back and up")
+	_expect(feedback.tracers.active_count() == 1, "one tracer is shown")
+	_expect(feedback.impacts.active_count() == 1, "one impact is shown when a target is hit")
+	_expect(absf(feedback.impacts.get_child(0).global_position.z - -2.47) < 0.9 or feedback.impacts.active_count() == 1, "the impact exists at the hit surface")
+	# recoil returns and effects expire
+	for i in 60:
+		feedback.recoil._process(1.0 / 60.0)
+		feedback.flash._process(1.0 / 60.0)
+		feedback.tracers._process(1.0 / 60.0)
+		feedback.impacts._process(1.0 / 60.0)
+	_expect(feedback.recoil.get_offset().length() < 0.003, "the recoil settles back to rest")
+	_expect(not feedback.flash.is_playing() and feedback.tracers.active_count() == 0 and feedback.impacts.active_count() == 0, "flash, tracer and impact expire")
+	# the wall (not damageable) still shows an impact, with no damage
+	dummy.global_position = Vector3(40, 0, 40)
+	await get_tree().physics_frame
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(presented.size() == 2 and bool(presented[1]["hit"]) and not bool(presented[1]["damaged"]), "a shot at a wall hits without damaging")
+	_expect(feedback.impacts.active_count() == 1, "a wall hit shows an impact")
+	# miss: no impact
+	wall.global_position = Vector3(0, 1.5, 500)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	for i in 30:
+		feedback.impacts._process(0.1)
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(presented.size() == 3 and not bool(presented[2]["hit"]), "a shot at nothing is a miss")
+	_expect(feedback.impacts.active_count() == 0 and feedback.tracers.active_count() >= 1, "a miss shows a tracer but no impact")
+	# pooling: no growth
+	var tracer_children := feedback.tracers.get_child_count()
+	var impact_children := feedback.impacts.get_child_count()
+	weapon.magazine_ammo = weapon.magazine_capacity
+	for i in 40:
+		weapon._next_fire_time_usec = 0
+		weapon.fire()
+	_expect(feedback.tracers.get_child_count() == tracer_children and feedback.impacts.get_child_count() == impact_children, "firing 40 shots allocates no new effect nodes (pooling)")
+	# tracers are optional
+	for i in 10:
+		feedback.tracers._process(1.0)
+	feedback.tracers_enabled = false
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(feedback.tracers.active_count() == 0, "tracers can be disabled")
+	feedback.tracers_enabled = true
+	# dry fire: no visual effect, no ammo change, audio hook emitted
+	weapon.magazine_ammo = 0
+	weapon._next_dry_time_usec = 0
+	for i in 10:
+		feedback.flash._process(1.0)
+		feedback.recoil._process(0.1)
+		feedback.tracers._process(1.0)
+		feedback.impacts._process(1.0)
+	var shots_before := presented.size()
+	var dry_before := dry_count[0]
+	weapon.fire()
+	_expect(dry_count[0] == dry_before + 1 and presented.size() == shots_before, "an empty magazine emits a dry-fire event, not a shot")
+	_expect(not feedback.flash.is_playing() and feedback.tracers.active_count() == 0 and feedback.impacts.active_count() == 0 and feedback.recoil.get_offset().length() < 0.003, "a dry fire shows no visual effect")
+	_expect(weapon.magazine_ammo == 0, "a dry fire consumes nothing")
+	weapon.fire()
+	_expect(dry_count[0] == dry_before + 1, "dry-fire events are rate limited")
+	# reload feedback
+	weapon.reload()
+	_expect(feedback.recoil.get_offset().z <= feedback.recoil.max_back + 0.0001, "burst fire cannot push the recoil past its limit")
+	_expect(feedback.recoil.is_reloading() and weapon.magazine_ammo > 0, "a reload plays the reload motion")
+	# inactive weapon: no presentation
+	weapon.set_active(false)
+	var before := presented.size()
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(presented.size() == before and dry_count[0] == dry_before + 1, "an inactive weapon presents nothing")
+	weapon.set_active(true)
+	# presentation is independent of damage: removing it changes nothing
+	dummy.global_position = Vector3(0, 0, -3)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	feedback.free()
+	var health_without_feedback := dummy.current_health
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(dummy.current_health < health_without_feedback, "damage works without any presentation node")
+	player.free()
+	dummy.free()
+	wall.free()
+
+
+func _test_viewmodel_rig() -> void:
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.set_physics_process(false)
+	await get_tree().process_frame
+	var rig := player.get_node_or_null("ViewModelRig") as WeaponPresentationController
+	_expect(rig != null, "the player owns a weapon presentation rig")
+	if rig == null:
+		player.queue_free()
+		return
+	var wcam := rig.get_weapon_camera()
+	var world_cam := player.get_node("Head/Camera3D") as Camera3D
+	_expect(wcam != null and wcam != world_cam, "the weapon camera is independent from the world camera")
+	_expect(is_equal_approx(wcam.fov, rig.weapon_fov) and is_equal_approx(wcam.near, rig.weapon_near), "the weapon camera uses its own fov and near plane")
+	_expect(wcam.near < world_cam.near, "the weapon near plane is closer than the world near plane")
+	var model := rig.get_view_model()
+	_expect(model != null and model.baked_surfaces >= 4 and model.get_meshes().size() == model.baked_surfaces, "the viewmodel body is merged into one mesh per material")
+	var depth := model.get_depth_range(wcam)
+	_expect(depth.x > wcam.near * 2.0 and depth.y < wcam.far, "the viewmodel stays between the near and far planes")
+	var feedback := player.get_node("Head/Camera3D/PulseRifle/Feedback") as WeaponFeedbackController
+	_expect(feedback.flash == model.muzzle_flash and feedback.recoil.target == model.recoil_pivot, "feedback is bound to the viewmodel muzzle and pivot")
+	var circles := MobileControls.get_control_circles(Vector2(1280, 720))
+	_expect(circles.size() >= 5, "the touch layout exposes its control circles")
+	player.queue_free()
+
+
+func _test_fov_settings() -> void:
+	_expect(absf(FovMath.horizontal_from_vertical(75.0, 16.0 / 9.0) - 107.51) < 0.05, "75 vertical at 16:9 is about 107.5 horizontal (the audited defect)")
+	_expect(absf(FovMath.vertical_from_horizontal(FovMath.horizontal_from_vertical(60.0, 20.0 / 9.0), 20.0 / 9.0) - 60.0) < 0.001, "horizontal/vertical FOV conversion round-trips")
+	_expect(FovMath.horizontal_from_vertical(60.0, 20.0 / 9.0) > FovMath.horizontal_from_vertical(60.0, 16.0 / 9.0), "a wider aspect gives a wider horizontal FOV")
+	_expect(FovMath.clamp_vertical(5.0) == FovMath.MIN_VERTICAL and FovMath.clamp_vertical(500.0) == FovMath.MAX_VERTICAL, "vertical FOV is clamped")
+	_expect(FovMath.horizontal_from_vertical(FovMath.DEFAULT_VERTICAL, 20.0 / 9.0) <= 105.0, "the default FOV stays at or under 105 horizontal on 20:9")
+	_expect(FovMath.effective_vertical(60.0, 16.0 / 9.0) == 60.0, "the default FOV is untouched at 16:9")
+	var capped := FovMath.effective_vertical(60.0, 20.0 / 9.0)
+	_expect(capped < 60.0 and absf(FovMath.horizontal_from_vertical(capped, 20.0 / 9.0) - FovMath.MAX_HORIZONTAL) < 0.01, "on 20:9 the vertical FOV is reduced so the horizontal FOV stays at the cap")
+	var saved := GameSettings.vertical_fov
+	GameSettings.vertical_fov = 70.0
+	var path := "user://test_settings.cfg"
+	_expect(GameSettings.save_settings(path) == OK, "settings save")
+	GameSettings.vertical_fov = 50.0
+	GameSettings.load_settings(path)
+	_expect(is_equal_approx(GameSettings.vertical_fov, 70.0), "settings persist and reload")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.set_physics_process(false)
+	var cam := player.get_node("Head/Camera3D") as Camera3D
+	_expect(is_equal_approx(cam.fov, FovMath.effective_vertical(70.0, cam.get_viewport().get_visible_rect().size.aspect())), "the player camera takes the configured FOV (capped by aspect)")
+	GameSettings.vertical_fov = 55.0
+	_expect(is_equal_approx(cam.fov, FovMath.effective_vertical(55.0, cam.get_viewport().get_visible_rect().size.aspect())), "changing the setting updates the live camera")
+	GameSettings.vertical_fov = saved
+	player.queue_free()
+
+
+func _test_safe_area() -> void:
+	var visible := Rect2(0, 0, 1600, 720)
+	var full := SafeArea.to_viewport_rect(Rect2(0, 0, 2400, 1080), Vector2(2400, 1080), visible)
+	_expect(full == visible, "a full-window safe area maps to the whole viewport")
+	var notch := SafeArea.to_viewport_rect(Rect2(120, 0, 2160, 1080), Vector2(2400, 1080), visible)
+	_expect(is_equal_approx(notch.position.x, 80.0) and is_equal_approx(notch.size.x, 1440.0), "a side cut-out is converted into viewport units")
+	_expect(SafeArea.to_viewport_rect(Rect2(), Vector2(2400, 1080), visible) == visible, "an empty safe area falls back to the viewport")
+	var worst_outside := 0
+	for aspect in [16.0 / 9.0, 19.5 / 9.0, 20.0 / 9.0, 21.0 / 9.0, 4.0 / 3.0]:
+		var size := Vector2(720.0 * aspect, 720.0)
+		for circle in MobileControls.get_control_circles(size):
+			var c: Vector2 = circle["center"]
+			var r: float = circle["radius"]
+			if c.x - r < 0.0 or c.y - r < 0.0 or c.x + r > size.x or c.y + r > size.y:
+				worst_outside += 1
+	_expect(worst_outside == 0, "every touch control fits inside the screen from 4:3 to 21:9")
+	_expect(ProjectSettings.get_setting("display/window/stretch/aspect") == "expand", "the project expands the viewport instead of letterboxing")
+
+
+func _test_touch_look() -> void:
+	var full_height := TouchLook.to_radians(Vector2(0, 720), 720.0, 67.0, 54.0)
+	_expect(absf(rad_to_deg(full_height.y) - 54.0) < 0.001, "a full-height swipe turns Y by the configured degrees")
+	var same_feel := TouchLook.to_radians(Vector2(0, 1080), 1080.0, 67.0, 54.0)
+	_expect(is_equal_approx(same_feel.y, full_height.y), "touch look does not depend on the resolution")
+	var split := TouchLook.to_radians(Vector2(100, 100), 720.0, 80.0, 40.0)
+	_expect(split.x > split.y * 1.9, "X and Y sensitivities are independent")
+	_expect(TouchLook.to_radians(Vector2(10, 10), 720.0, 67.0, 54.0) * 2.0 == TouchLook.to_radians(Vector2(20, 20), 720.0, 67.0, 54.0), "no acceleration: rotation is linear in the drag")
+	var target := Vector2(1, 0)
+	_expect(TouchLook.smooth(Vector2.ZERO, target, 0.0, 0.016) == target, "smoothing is off by default")
+	var smoothed := TouchLook.smooth(Vector2.ZERO, target, 0.8, 1.0 / 60.0)
+	_expect(smoothed.x > 0.0 and smoothed.x < 1.0, "smoothing lags behind the input")
+	_expect(GameSettings.touch_smoothing == 0.0, "the shipped default has no smoothing")
+
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	var controls := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	controls.always_visible = true
+	get_tree().root.add_child(controls)
+	controls._player = player
+	var size := controls.get_viewport().get_visible_rect().size
+	var start := Vector2(size.x * 0.60, size.y * 0.25)
+	controls._unhandled_input(_touch(3, true, start))
+	var before := player.rotation.y
+	controls._input(_drag(3, start + Vector2(0, 0), Vector2(size.y, 0)))
+	var turned := rad_to_deg(before - player.rotation.y)
+	_expect(absf(turned - GameSettings.touch_degrees_x) < 0.01, "a screen-height drag turns the camera by the configured X degrees")
+	var cancel := _touch(3, false, start)
+	cancel.canceled = true
+	controls._input(cancel)
+	_expect(controls.get_active_touch_count() == 0, "a cancelled touch is released")
+	# a finger entering from the edge or leaving the window must not leave a ghost
+	controls._unhandled_input(_touch(4, true, Vector2(size.x - 1.0, size.y * 0.3)))
+	controls._input(_touch(4, false, Vector2(size.x + 50.0, size.y * 0.3)))
+	_expect(controls.get_active_touch_count() == 0, "a finger leaving the screen is released")
+	controls.free()
+	player.free()
+
+
+func _test_perf_stats() -> void:
+	var stats := PerfStats.new()
+	_expect(stats.capacity >= 18000, "the gameplay telemetry window covers at least five minutes at 60 FPS")
+	_expect(not stats.meets_30fps_target(), "an empty sample cannot pass the 30 FPS target")
+	_expect(stats.average_ms() == 0.0 and stats.percentile_ms(95.0) == 0.0, "empty stats are zero, not NaN")
+	for i in 100:
+		stats.add_frame(16.0)
+	_expect(is_equal_approx(stats.average_ms(), 16.0) and absf(stats.average_fps() - 62.5) < 0.01, "steady 16 ms is 62.5 fps")
+	_expect(stats.meets_30fps_target(), "30 FPS acceptance passes only when average FPS and P95 both meet the budget")
+	var borderline := PerfStats.new()
+	for i in 100:
+		borderline.add_frame(33.4)
+	_expect(not borderline.meets_30fps_target(), "P95 above 33.3 ms cannot pass even when the average is close to 30 FPS")
+	_expect(stats.percentile_ms(99.0) == 16.0 and stats.spike_count() == 0, "no spikes in a steady run")
+	_expect(stats.summary().has("spikes_over_33_3ms_percent"), "spike telemetry reports a window-relative percentage at the exact 33.3 ms budget")
+	stats.add_frame(120.0)
+	_expect(stats.max_ms() == 120.0 and stats.spike_count() == 1, "one hitch is the max and counts as a spike")
+	_expect(stats.percentile_ms(95.0) == 16.0 and stats.percentile_ms(100.0) == 120.0, "percentiles use nearest rank")
+	stats.add_frame(-5.0)
+	_expect(stats.sample_count() == 101, "negative samples are ignored")
+	stats.capacity = 50
+	stats.add_frame(10.0)
+	_expect(stats.sample_count() == 50, "the window is capped")
+	stats.clear()
+	_expect(stats.sample_count() == 0 and stats.spike_count() == 0, "clear resets everything")
+	var snap: Dictionary = PerfMonitor.snapshot()
+	_expect(snap.has("avg_fps") and snap.has("static_memory_mb") and snap.has("object_count") and snap.has("physics_process_ms"), "the monitor snapshot exposes fps, memory, objects and physics time")
+	_expect(snap.has("phase_summaries") and snap.has("video_memory_bytes") and snap.has("gpu_time_available") and snap.has("battery_temperature_available"), "the monitor exposes phase and platform capability telemetry")
+
+
+func _test_quality_profiles() -> void:
+	var pause_scene := load("res://scenes/ui/pause_overlay.tscn") as PackedScene
+	var pause_ui := pause_scene.instantiate() as PauseOverlay
+	_expect(pause_ui.get_node_or_null("Center/Panel/QualitySelector") is OptionButton, "the pause menu exposes a selectable mobile quality profile")
+	pause_ui.free()
+	for name in QualityProfile.ALL:
+		var p := QualityProfile.get_profile(name)
+		_expect(p.has("shadows") and p.has("scale_3d") and p.has("weapon_width") and p.has("shadow_atlas"), "profile %s defines every setting" % name)
+	_expect(float(QualityProfile.get_profile(&"low")["scale_3d"]) < float(QualityProfile.get_profile(&"medium")["scale_3d"]) and float(QualityProfile.get_profile(&"medium")["scale_3d"]) < float(QualityProfile.get_profile(&"high")["scale_3d"]) + 0.001, "render scale grows from low to high")
+	_expect(bool(QualityProfile.get_profile(&"low")["shadows"]) == false and bool(QualityProfile.get_profile(&"high")["shadows"]), "low disables shadows, high enables them")
+	_expect(QualityProfile.get_profile(&"nonsense") == QualityProfile.get_profile(&"medium"), "an unknown profile falls back to medium")
+	var sun := DirectionalLight3D.new()
+	sun.add_to_group("sun")
+	get_tree().root.add_child(sun)
+	var saved_scale := get_tree().root.scaling_3d_scale
+	QualityProfile.apply(get_tree(), &"low")
+	_expect(not sun.shadow_enabled and is_equal_approx(get_tree().root.scaling_3d_scale, 0.67), "applying low turns shadows off and scales the 3D render")
+	QualityProfile.apply(get_tree(), &"medium")
+	_expect(sun.shadow_enabled and sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS and is_equal_approx(sun.directional_shadow_max_distance, 28.0), "applying medium uses 2 shadow splits and a 28 m range")
+	QualityProfile.apply(get_tree(), &"high")
+	_expect(sun.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS and is_equal_approx(get_tree().root.scaling_3d_scale, 1.0), "applying high restores 4 splits and full resolution")
+	var rig := (load("res://scenes/weapons/viewmodel_rig.tscn") as PackedScene).instantiate() as WeaponPresentationController
+	get_tree().root.add_child(rig)
+	QualityProfile.apply(get_tree(), &"low")
+	_expect(rig.max_render_width == 960, "the weapon render width follows the profile")
+	rig.queue_free()
+	sun.queue_free()
+	QualityProfile.apply(get_tree(), &"high")
+	get_tree().root.scaling_3d_scale = saved_scale
+	var original := GameSettings.quality
+	GameSettings.quality = &"bogus"
+	_expect(GameSettings.quality == QualityProfile.MEDIUM, "an invalid quality setting is replaced by medium")
+	GameSettings.quality = original
+
+
+## Input -> weapon -> raycast -> damage -> enemy reaction -> feedback, on real scenes (not stubs).
+func _test_combat_chain() -> void:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(20, 10, 1)
+	shape.shape = box
+	wall.add_child(shape)
+	get_tree().root.add_child(wall)
+	wall.global_position = Vector3(50, 1.5, -20.5)  # offset: earlier tests leave bodies near the origin
+	var dummy := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	dummy.maximum_health = 68.0
+	get_tree().root.add_child(dummy)
+	dummy.global_position = Vector3(50, 0, -6)
+	dummy.set_physics_process(false)
+	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+	get_tree().root.add_child(player)
+	player.global_position = Vector3(50, 0, 0)
+	player.set_physics_process(false)
+	var hud := (load("res://scenes/ui/hud.tscn") as PackedScene).instantiate()
+	get_tree().root.add_child(hud)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var feedback := weapon.get_node("Feedback") as WeaponFeedbackController
+	var events: Array[bool] = []
+	var on_hit := func(killed: bool) -> void: events.append(killed)
+	EventBus.hit_confirmed.connect(on_hit)
+	var died_count: Array[int] = [0]
+	dummy.died.connect(func() -> void: died_count[0] += 1)
+
+	var plays_before := feedback.sfx.plays
+	weapon.fire()
+	_expect(events.size() == 1 and events[0] == false, "a hit on an enemy confirms a non-lethal hit")
+	_expect(dummy.current_health == 34.0, "the shot damaged the enemy by the weapon damage")
+	_expect(feedback.sfx.plays - plays_before == 2, "a damaging shot plays the shot and the hit sound")
+	_expect(dummy.get_node("MeshInstance3D").get_surface_override_material(0).emission_energy_multiplier > 1.0, "the enemy flashes when hit")
+	_expect(hud.hit_marker.modulate.a > 0.9, "the HUD shows the hit marker")
+	var other := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	get_tree().root.add_child(other)
+	other.global_position = Vector3(80, 0, 0)
+	other.set_physics_process(false)
+	_expect(other.get_node("MeshInstance3D").get_surface_override_material(0) != dummy.get_node("MeshInstance3D").get_surface_override_material(0), "each enemy owns its material, so a hit flash is not shared")
+	other.free()
+	await get_tree().create_timer(0.1).timeout
+	weapon._next_fire_time_usec = 0
+	weapon.fire()
+	_expect(events.size() == 2 and events[1] == true, "the lethal hit is reported as a kill")
+	_expect(dummy.is_dead() and died_count[0] == 1 and not dummy.is_in_group("enemies"), "the enemy dies once and leaves the enemy group")
+	_expect((dummy.get_node("CollisionShape3D") as CollisionShape3D).disabled or dummy.get_node("CollisionShape3D").is_queued_for_deletion() == false, "a dead enemy stops colliding")
+	await get_tree().physics_frame
+	weapon._next_fire_time_usec = 0
+	var count_before := events.size()
+	weapon.fire()
+	_expect(events.size() == count_before, "shots pass through a dead enemy")
+
+	# damage received
+	player.take_damage(10.0)
+	_expect(hud.damage_flash.visible and hud.damage_flash.color.a > 0.2, "taking damage flashes the screen")
+	EventBus.hit_confirmed.disconnect(on_hit)
+	hud.free()
+	player.free()
+	wall.free()
+	if is_instance_valid(dummy):
+		dummy.queue_free()

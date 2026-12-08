@@ -7,6 +7,8 @@ on:
       - main
       - develop
       - ci/android-apk-cache
+      - "integration/**"
+      - "claude/fps-visual-fixes"
     tags:
       - "v*.*.*"
     paths:
@@ -17,6 +19,8 @@ on:
       - "assets/**"
       - "addons/**"
       - ".github/actions/setup-godot/**"
+      - "tests/**"
+      - "tools/**"
       - ".github/workflows/android-apk.yml"
 
 permissions:
@@ -81,10 +85,43 @@ jobs:
       - name: Import project resources
         run: godot --headless --editor --path . --import
 
+      - name: Run deterministic tests before exporting
+        run: tools/ci/run_tests.sh
+
+      - name: Set build version
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="$(sed -n 's/^version\/name="\(.*\)"/\1/p' export_presets.cfg)"
+          version_name="${base}+${GITHUB_SHA::7}"
+          sed -i "s|^version/code=.*|version/code=${GITHUB_RUN_NUMBER}|; s|^version/name=.*|version/name=\"${version_name}\"|" export_presets.cfg
+          sed -i "s|^config/version=.*|config/version=\"${version_name}\"|; s|^config/build_commit=.*|config/build_commit=\"${GITHUB_SHA}\"|" project.godot
+          grep -E '^version/(code|name)=' export_presets.cfg
+          grep -E '^config/(version|build_commit)=' project.godot
+
       - name: Export debug APK
         run: |
           mkdir -p build/android
           godot --headless --path . --export-debug "Android" build/android/FistPeron-debug.apk
+
+      - name: Verify APK contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=build/android/FistPeron-debug.apk
+          test -s "$apk"
+          aapt2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          "$aapt2" dump badging "$apk" > "${RUNNER_TEMP}/badging.txt"
+          grep -E "^package:|^uses-permission|^native-code|^sdkVersion|^targetSdkVersion" "${RUNNER_TEMP}/badging.txt"
+          grep -q "name='com.aguiluxorojo.fistperon'" "${RUNNER_TEMP}/badging.txt"
+          grep -q "versionCode='${GITHUB_RUN_NUMBER}'" "${RUNNER_TEMP}/badging.txt"
+          grep -q "arm64-v8a" "${RUNNER_TEMP}/badging.txt"
+          if grep -q "android.permission.INTERNET" "${RUNNER_TEMP}/badging.txt"; then
+            echo "::error::Unexpected INTERNET permission in the APK"
+            exit 1
+          fi
+          sha256sum "$apk"
+          ls -l "$apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
