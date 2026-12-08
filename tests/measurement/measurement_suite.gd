@@ -230,7 +230,7 @@ func _check_traceability() -> void:
 		if states[r] == "DONE":
 			done.append(r)
 	done.sort()
-	_expect.call(done == ["R28", "R29"], "only R28 and R29 are DONE")
+	_expect.call(done == ["R04", "R06", "R07", "R08", "R09", "R28", "R29", "R32", "R41"], "exactly the nine evidenced requirements are DONE")
 	_expect.call(seen.size() == 43, "traceability matrix has 43 unique requirements (%d)" % seen.size())
 	var complete := true
 	for i in range(1, 44):

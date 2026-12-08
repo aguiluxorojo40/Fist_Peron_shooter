@@ -21,7 +21,8 @@ class Matrix(unittest.TestCase):
 
     def test_states(self):
         self.assertTrue(all(c[6] in ("DONE", "PARTIAL", "PENDING", "EXCLUDED") for c in ROWS.values()))
-        self.assertEqual(sorted(k for k, c in ROWS.items() if c[6] == "DONE"), ["R28", "R29"])
+        self.assertEqual(sorted(k for k, c in ROWS.items() if c[6] == "DONE"),
+                         ["R04", "R06", "R07", "R08", "R09", "R28", "R29", "R32", "R41"])
         self.assertEqual(sorted(k for k, c in ROWS.items() if c[6] == "EXCLUDED"), ["R42"])
         for k in ("R10", "R12", "R20"):
             self.assertEqual(ROWS[k][6], "PENDING", k)
