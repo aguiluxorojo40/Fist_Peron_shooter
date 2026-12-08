@@ -49,6 +49,7 @@ func _run() -> void:
 	await _test_quality_profiles()
 	await _test_combat_chain()
 	await _test_visual_audit_pipeline()
+	preload("res://tests/measurement/measurement_suite.gd").new().run(_expect)
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
