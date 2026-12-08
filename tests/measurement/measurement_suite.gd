@@ -29,6 +29,9 @@ func run(expect: Callable) -> void:
 	_check_schema_files()
 	_check_examples()
 	_check_traceability()
+	preload("res://tests/measurement/test_capture_core.gd").new().run(expect)
+	preload("res://tests/measurement/test_golden2_conformance.gd").new().run(expect)
+	preload("res://tests/measurement/test_steady_path.gd").new().run(expect)
 
 
 func _read(path: String) -> String:
