@@ -1,0 +1,193 @@
+Python 3.13.18 Linux-6.18.44-fc-v1362-x86_64-with-glibc2.39
+
+== 1. SYNTHETIC CASE CATALOGUE (expectations written by hand, results from code) ==
+  70 cases evaluated
+| ID | layer | validity | n | T (us) | P95 | P99 | c50/c100 | run | min phi 1s / 5s | non-PASS gates |
+|---|---|---|---|---|---|---|---|---|---|---|
+| N1 | L1 | - | 3600 | 120000000 | 33334 | 33334 | 0/0 | 0 | 30 / 150 | all PASS |
+| N2 | L1 | - | 18000 | 600000000 | 33334 | 33334 | 0/0 | 0 | 30 / 150 | all PASS |
+| N3 | L1 | - | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| N4 | L1 | - | 6000 | 184800000 | 36000 | 40000 | 0/0 | 2 | 32.26667 / 161.88889 | G2=FAIL |
+| E1b | L1 | - | 3599 | 120000000 | 33334 | 33334 | 1/0 | 1 | 29 / 149 | G1=FAIL |
+| E1c | L1 | - | 3600 | 120000001 | 33334 | 33334 | 0/0 | 0 | 29.99997 / 149.99997 | G1=FAIL |
+| E1d | L1 | - | 3600 | 119999999 | 33334 | 33334 | 0/0 | 0 | 30 / 150 | all PASS |
+| E1h | L1 | - | 3600 | 120004000 | 33334 | 33334 | 0/0 | 1 | 29.88000 / 149.88000 | G1=FAIL |
+| E1f | L1 | - | 17999 | 600000000 | 33334 | 33334 | 1/0 | 1 | 29 / 149 | G1=FAIL |
+| E1g | L1 | - | 18000 | 600000001 | 33334 | 33334 | 0/0 | 0 | 29.99997 / 149.99997 | G1=FAIL |
+| E2a | L1 | - | 2000 | 54897000 | 34330 | 40000 | 0/0 | 1 | 28.79872 / 144.32391 | all PASS |
+| E2b | L1 | - | 2000 | 54897001 | 34331 | 40000 | 0/0 | 1 | 28.79872 / 144.32391 | G2=FAIL |
+| E2f | L1 | - | 2000 | 42020000 | 40000 | 40000 | 0/0 | 1 | 47 / 237 | G2=FAIL |
+| E2g | L1 | - | 2000 | 41980000 | 20000 | 40000 | 0/0 | 1 | 47 / 238 | all PASS |
+| E3(41700) | L1 | - | 2000 | 40455700 | 20000 | 41700 | 0/0 | 1 | 48.91500 / 246.74500 | all PASS |
+| E3(41701) | L1 | - | 2000 | 40455721 | 20000 | 41701 | 0/0 | 1 | 48.91495 / 246.74485 | G3=REVIEW |
+| E3(50000) | L1 | - | 2000 | 40630000 | 20000 | 50000 | 0/0 | 1 | 48.50000 / 245.50000 | G3=REVIEW |
+| E3(50001) | L1 | - | 2000 | 40630021 | 20000 | 50001 | 21/0 | 1 | 48.49995 / 245.49985 | G3=FAIL, G4=FAIL |
+| E3e | L1 | - | 2000 | 40600020 | 20000 | 20000 | 20/0 | 1 | 48.49995 / 245.49985 | G4=FAIL |
+| E4a | L1 | - | 2000 | 40300010 | 20000 | 20000 | 10/0 | 1 | 48.49995 / 246.99990 | all PASS |
+| E4b | L1 | - | 2000 | 40330011 | 20000 | 20000 | 11/0 | 1 | 48.49995 / 246.99990 | G4=FAIL |
+| E4c | L1 | - | 2000 | 40600000 | 20000 | 20000 | 0/0 | 1 | 48.50000 / 245.50000 | all PASS |
+| E5a | L1 | - | 2000 | 40080000 | 20000 | 20000 | 1/0 | 1 | 46 / 246 | all PASS |
+| E5b | L1 | - | 2000 | 40080001 | 20000 | 20000 | 1/1 | 1 | 45.99995 / 245.99995 | G5=FAIL |
+| E6(r=3) | L1 | - | 2030 | 41029930 | 20000 | 34331 | 0/0 | 3 | 47.85035 / 245.70070 | all PASS |
+| E6(r=4) | L1 | - | 2040 | 41373240 | 20000 | 34331 | 0/0 | 4 | 47.13380 / 244.26760 | G6=REVIEW |
+| E6(r=5) | L1 | - | 2050 | 41716550 | 20000 | 34331 | 0/0 | 5 | 46.41725 / 242.83450 | G6=REVIEW |
+| E6(r=6) | L1 | - | 2060 | 42059860 | 20000 | 34331 | 0/0 | 6 | 45.70070 / 241.40140 | G6=FAIL |
+| E6e | L1 | - | 500 | 11433000 | 34330 | 34330 | 0/0 | 0 | 29.12904 / 178.35000 | all PASS |
+| H1 | L1 | - | 6000 | 120080000 | 20000 | 20000 | 1/0 | 1 | 46 / 246 | all PASS |
+| H2 | L1 | - | 6000 | 120080001 | 20000 | 20000 | 1/1 | 1 | 45.99995 / 245.99995 | G5=FAIL |
+| H3 | L1 | - | 6000 | 120520000 | 20000 | 20000 | 1/1 | 1 | 24 / 224 | G5=FAIL |
+| H4 | L1 | - | 6000 | 120520001 | 20000 | 20000 | 1/1 | 1 | 23.99995 / 223.99995 | G5=FAIL, G7a=FAIL |
+| F1 | L1 | - | 2000 | 66667000 | 50000 | 50000 | 0/0 | 1 | 29.99970 / 149.99850 | G1=FAIL, G2=FAIL, G3=REVIEW, G8=FAIL |
+| F1b | L1 | - | 2000 | 66668000 | 50001 | 50001 | 1000/0 | 1 | 29.99880 / 149.99400 | G1=FAIL, G2=FAIL, G3=FAIL, G4=FAIL, G8=FAIL |
+| F2 | L1 | - | 3000 | 120000000 | 40000 | 40000 | 0/0 | 3000 | 25 / 125 | G1=FAIL, G2=FAIL, G6=FAIL, G7b=FAIL, G7c=FAIL, G8=FAIL |
+| J2 | L1 | - | 3000 | 99000000 | 46000 | 46000 | 0/0 | 1 | 30.21739 / 151.20000 | G2=FAIL, G3=REVIEW, G8=FAIL |
+| I1 | L1 | - | 5333 | 119988000 | 36000 | 36000 | 0/0 | 833 | 27.77778 / 138.88889 | G2=FAIL, G6=FAIL, G7b=FAIL, G7c=FAIL |
+| E7a | L2 | VALID | 5974 | 120000000 | 20000 | 20000 | 0/0 | 1 | 24 / 224 | all PASS |
+| E7b | L2 | VALID | 5973 | 120000000 | 20000 | 20000 | 12/0 | 1 | 23 / 223 | G7a=FAIL |
+| E8a | L2 | VALID | 5862 | 120000000 | 20000 | 39551 | 0/0 | 1 | 27 / 204 | all PASS |
+| E8b | L2 | VALID | 5839 | 120000000 | 20000 | 39551 | 0/0 | 1 | 27 / 204 | G7b=FAIL |
+| E8c | L2 | VALID | 5839 | 120000000 | 20000 | 39551 | 0/0 | 2 | 27 / 135 | G7b=FAIL, G7c=FAIL |
+| E9a | L2 | VALID | 5890 | 120000000 | 20000 | 37098 | 0/0 | 1 | 28 / 140 | all PASS |
+| E9b | L2 | VALID | 5889 | 120000000 | 20000 | 37098 | 0/0 | 1 | 27 / 139 | G7c=FAIL |
+| E10a | L2 | VALID | 20347 | 120000000 | 5000 | 41530 | 0/0 | 1 | 163.47000 / 846.57400 | all PASS |
+| E10b | L2 | VALID | 20340 | 120000000 | 5000 | 41530 | 0/0 | 1 | 163.47000 / 846.57400 | G8=FAIL |
+| B0 | L2 | VALID | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| B1 | L2 | VALID | 5988 | 120240000 | 20000 | 20000 | 1/1 | 1 | 26 / 226 | G5=FAIL |
+| B1b | L2 | VALID | 5999 | 120460000 | 20000 | 20000 | 1/1 | 1 | 26 / 226 | G5=FAIL |
+| B2 | L2 | VALID | 5999 | 120460000 | 20000 | 20000 | 1/1 | 1 | 26 / 226 | G5=FAIL |
+| B3 | L2 | VALID | 5998 | 120920000 | 20000 | 20000 | 2/2 | 1 | 26 / 226 | G5=FAIL |
+| B4 | L2 | VALID | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| B5 | L2 | VALID | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| B6 | L2 | VALID | 6001 | 120499999 | 20000 | 20000 | 1/1 | 1 | 26.00005 / 226.00005 | G5=FAIL |
+| V3 | L2 | INVALID | INVALID_EVENT:PAUSE@15000000 | - | - | - | - | - | - |
+| V4 | L2 | REVIEW | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| V4b | L2 | VALID | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| V5 | L2 | INVALID | INVALID_EVENT:PROFILE_CHANGE@130000000 | - | - | - | - | - | - |
+| V6 | L2 | VALID | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| V7 | L2 | VALID | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| V1 | L2 | INVALID | INVALID_NONPOS | - | - | - | - | - | - |
+| V2 | L2 | INVALID | INVALID_NONPOS | - | - | - | - | - | - |
+| V9 | L2 | INVALID | INVALID_DURATION:NO_EXIT_MARK | - | - | - | - | - | - |
+| V10 | L2 | INVALID | INVALID_DURATION:NO_ENTRY_MARK | - | - | - | - | - | - |
+| V11 | L2 | VALID | 6000 | 120000000 | 20000 | 20000 | 0/0 | 0 | 50 / 250 | all PASS |
+| V12 | L2 | VALID | 5926 | 120000000 | 20000 | 20000 | 1/1 | 1 | 0.66667 / 176 | G5=FAIL, G7a=FAIL |
+| V13 | L2 | REVIEW | 5751 | 120000000 | 20000 | 20000 | 1/1 | 1 | 0.20000 / 1 | G5=FAIL, G7a=FAIL, G7c=FAIL, G8=FAIL |
+| N1-L2 | L2 | VALID | 3600 | 120000000 | 33334 | 33334 | 0/0 | 0 | 30 / 150 | all PASS |
+| E1c-L2 | L2 | VALID | 3600 | 120000001 | 33334 | 33334 | 0/0 | 0 | 29.99997 / 149.99997 | G1=FAIL |
+
+== 2. G8 implied-by-G2..G5 bound ==
+  max excess per frame given G2-G5 pass = 1403/2 us ; G8 cannot fail alone if mean dt >= 70150/3 us (42.7655 fps)
+  [ok] G8 bound per frame
+  [ok] G8 mean threshold
+  [ok] G8x(b=22068)
+  b=22068  T=46765200  100E=140300000  3T=140295600  gates non-PASS={'G8': 'FAIL'}
+  [ok] G8x(b=22069)
+  b=22069  T=46767100  100E=140300000  3T=140301300  gates non-PASS={}
+
+== 3. PROPERTY TESTS (seeded) ==
+  [ok] P1 D1 equivalence+scale invariance (20000 random pairs)
+  [ok] P1 int64 range
+  [ok] P2 nearest-rank == smallest x with CDF(x) >= p (9000 checks)
+  [ok] P2 ranks
+  [ok] P3 sliding window min equals exact minimum (150 random series)
+  [ok] P4a policy A selects exactly the intervals overlapping (S0,E)
+  [ok] P4b T_A >= D, T_A - D < dt_entry + dt_exit, T_old <= D
+  [ok] P4c counts/run/E/min-window under A are never better than under old policy
+  [ok] P6 sum(dts) == s_n - s_0
+  [ok] P7 policy 'IN' always yields T <= D
+
+== 4. REGRESSION TESTS FOR ERRORS FOUND IN EARLIER REVIEWS ==
+  [ok] R1 round(fps,2) would pass 29.99867 fps; exact criterion fails
+  [ok] R2 float32 33.3333 ms > 33.3 (old P0-1 false positive); integer 33_333 <= 34_330
+  [ok] R3 50_000 us is not > 50_000 (no hidden tolerance either way)
+  [ok] R3b 50_001 us counts
+  [ok] R7 next=200000, now=199999 -> cannot fire
+  [ok] R8 E1c L2 exists only with policy A (entry overhang)
+
+== 5. C7 TEMPORAL TABLE (rpm=600 -> I=100000 us; clock injected) ==
+| # | case | previous state | action | late (now-next) | decision | new state | next shot slot |
+|---|---|---|---|---|---|---|---|
+| 1 | first shot, immediate | anchor=None,k=0,next=None | update 0 |  | FIRE_FIRST | anchor=0,k=1,next=100000 | 100000 |
+| 2 | 1 us early | anchor=0,k=1,next=100000 | update 99999 | -1 | WAIT | anchor=0,k=1,next=100000 | 100000 |
+| 3 | exactly on slot | anchor=0,k=1,next=100000 | update 100000 | 0 | FIRE_KEEP(late=0) | anchor=0,k=2,next=200000 | 200000 |
+| 4 | late = I-1 | anchor=0,k=1,next=100000 | update 199999 | 99999 | FIRE_KEEP(late=99999) | anchor=0,k=2,next=200000 | 200000 |
+| 5 | late = I | anchor=0,k=1,next=100000 | update 200000 | 100000 | FIRE_REANCHOR(late=100000) | anchor=200000,k=1,next=300000 | 300000 |
+| 6 | late = I+1 | anchor=0,k=1,next=100000 | update 200001 | 100001 | FIRE_REANCHOR(late=100001) | anchor=200001,k=1,next=300001 | 300001 |
+| 7 | late = 3I | anchor=0,k=1,next=100000 | update 400000 | 300000 | FIRE_REANCHOR(late=300000) | anchor=400000,k=1,next=500000 | 500000 |
+| 8.1 | consecutive late #1 | anchor=0,k=1,next=100000 | update 150000 | 50000 | FIRE_KEEP(late=50000) | anchor=0,k=2,next=200000 | 200000 |
+| 8.2 | consecutive late #2 | anchor=0,k=2,next=200000 | update 280000 | 80000 | FIRE_KEEP(late=80000) | anchor=0,k=3,next=300000 | 300000 |
+| 8.3 | consecutive late #3 | anchor=0,k=3,next=300000 | update 390000 | 90000 | FIRE_KEEP(late=90000) | anchor=0,k=4,next=400000 | 400000 |
+| 8.4 | consecutive late #4 (>=I) | anchor=0,k=4,next=400000 | update 510000 | 110000 | FIRE_REANCHOR(late=110000) | anchor=510000,k=1,next=610000 | 610000 |
+| 9.1 | pause before cooldown ends | anchor=0,k=1,next=100000 | pause 40000 |  | PAUSE(remaining=60000) | anchor=0,k=1,next=100000 | 100000 |
+| 9.2 | update while paused | anchor=0,k=1,next=100000 | update 3000000 |  | PAUSED | anchor=0,k=1,next=100000 | 100000 |
+| 9.3 | resume 5 s later | anchor=0,k=1,next=100000 | resume 5040000 |  | RESUME | anchor=5000000,k=1,next=5100000 | 5100000 |
+| 9.4 | update at resume | anchor=5000000,k=1,next=5100000 | update 5040000 | -60000 | WAIT | anchor=5000000,k=1,next=5100000 | 5100000 |
+| 9.5 | 1 us before cooldown ends | anchor=5000000,k=1,next=5100000 | update 5099999 | -1 | WAIT | anchor=5000000,k=1,next=5100000 | 5100000 |
+| 9.6 | cooldown ends | anchor=5000000,k=1,next=5100000 | update 5100000 | 0 | FIRE_KEEP(late=0) | anchor=5000000,k=2,next=5200000 | 5200000 |
+| 10.1 | pause with cooldown already over | anchor=0,k=1,next=100000 | pause 130000 |  | PAUSE(remaining=0) | anchor=0,k=1,next=100000 | 100000 |
+| 10.2 | resume | anchor=0,k=1,next=100000 | resume 500000 |  | RESUME | anchor=400000,k=1,next=500000 | 500000 |
+| 10.3 | first update after resume | anchor=400000,k=1,next=500000 | update 500000 | 0 | FIRE_KEEP(late=0) | anchor=400000,k=2,next=600000 | 600000 |
+| 11.1 | rpm 600->1200 (remaining 30000, new I=50000) | anchor=0,k=1,next=100000 | rpm (70000, 1200) |  | SET_RPM(1200) | anchor=50000,k=1,next=100000 | 100000 |
+| 11.2 | slot reached | anchor=50000,k=1,next=100000 | update 100000 | 0 | FIRE_KEEP(late=0) | anchor=50000,k=2,next=150000 | 150000 |
+| 11.3 | next shot one new-I later | anchor=50000,k=2,next=150000 | update 150000 | 0 | FIRE_KEEP(late=0) | anchor=50000,k=3,next=200000 | 200000 |
+| 12.1 | rpm 600->300 (remaining 30000 kept, new I=200000) | anchor=0,k=1,next=100000 | rpm (70000, 300) |  | SET_RPM(300) | anchor=-100000,k=1,next=100000 | 100000 |
+| 12.2 | slot reached | anchor=-100000,k=1,next=100000 | update 100000 | 0 | FIRE_KEEP(late=0) | anchor=-100000,k=2,next=300000 | 300000 |
+| 12.3 | next slot is 200000 later | anchor=-100000,k=2,next=300000 | update 299999 | -1 | WAIT | anchor=-100000,k=2,next=300000 | 300000 |
+| 12.4 |  | anchor=-100000,k=2,next=300000 | update 300000 | 0 | FIRE_KEEP(late=0) | anchor=-100000,k=3,next=500000 | 500000 |
+| 13.1 | rpm 300->1200 with 190000 remaining (capped to new I=50000) | anchor=0,k=1,next=200000 | rpm (10000, 1200) |  | SET_RPM(1200) | anchor=10000,k=1,next=60000 | 60000 |
+| 13.2 | slot reached | anchor=10000,k=1,next=60000 | update 60000 | 0 | FIRE_KEEP(late=0) | anchor=10000,k=2,next=110000 | 110000 |
+| 14.1 | first shot at a non-zero instant | anchor=None,k=0,next=None | update 12345 |  | FIRE_FIRST | anchor=12345,k=1,next=112345 | 112345 |
+| 14.2 |  | anchor=12345,k=1,next=112345 | update 50000 | -62345 | WAIT | anchor=12345,k=1,next=112345 | 112345 |
+| 14.3 |  | anchor=12345,k=1,next=112345 | update 112345 | 0 | FIRE_KEEP(late=0) | anchor=12345,k=2,next=212345 | 212345 |
+
+  [ok] C7 pause keeps remaining 60000: no fire before 5_100_000, fire at 5_100_000, next 5_200_000
+  [ok] C7 late==I re-anchors (next=300000)
+  [ok] C7 late=I-1 keeps schedule (next=200000)
+
+== 6. C7 PROPERTIES ==
+  [ok] C7-P1 never fires before its ideal slot (300 random runs)
+  [ok] C7-P2 after late>=I next = now+I (no compensatory chain); after late<I schedule advances by exactly one slot
+  [ok] C7-P3 at most floor(x/I)+2 shots in any window x (so never a burst of 3 within I)
+  [ok] C7-P4 pause preserves the remaining cooldown exactly (300 random)
+  [ok] C7-P5 1 h @20 fps: 25200 shots vs nominal 25200
+  [ok] C7-P5 1 h @30 fps: 25200 shots vs nominal 25200
+  [ok] C7-P5 1 h @60 fps: 25200 shots vs nominal 25200
+  [ok] C7-P5 1 h @120 fps: 25200 shots vs nominal 25200
+  [ok] C7-P5 1 h @144 fps: 25200 shots vs nominal 25200
+
+== 7. C7 10 s SIMULATION, 420 RPM (I = 142857.142857 us) ==
+  [ok] C7-S 20fps: 70 shots
+  [ok] C7-S 20fps: 0 <= dev <= frame period
+  [ok] C7-S 20fps: no drift (half means within one frame)
+  [ok] C7-S 20fps: one shot per update
+  [ok] C7-S 30fps: 70 shots
+  [ok] C7-S 30fps: 0 <= dev <= frame period
+  [ok] C7-S 30fps: no drift (half means within one frame)
+  [ok] C7-S 30fps: one shot per update
+  [ok] C7-S 60fps: 70 shots
+  [ok] C7-S 60fps: 0 <= dev <= frame period
+  [ok] C7-S 60fps: no drift (half means within one frame)
+  [ok] C7-S 60fps: one shot per update
+  [ok] C7-S 120fps: 70 shots
+  [ok] C7-S 120fps: 0 <= dev <= frame period
+  [ok] C7-S 120fps: no drift (half means within one frame)
+  [ok] C7-S 120fps: one shot per update
+  [ok] C7-S 144fps: 70 shots
+  [ok] C7-S 144fps: 0 <= dev <= frame period
+  [ok] C7-S 144fps: no drift (half means within one frame)
+  [ok] C7-S 144fps: one shot per update
+  [ok] C7-S old rule misses the nominal count at 30 fps (60 shots) -> regression detector
+| FPS | shots NEW | interval min/mean/max (us) | max dev vs ideal (us) | mean dev 1st/2nd half (us) | shots OLD (rpm eq.) | first 10 NEW shots: update:time_us |
+|---|---|---|---|---|---|---|
+| 20 | 70 | 100000 / 143478.3 / 150000 | 42857.1 | 21428.6 / 21428.6 | 67 (402.0) | 0:0, 3:150000, 6:300000, 9:450000, 12:600000, 15:750000, 18:900000, 20:1000000, 23:1150000, 26:1300000 |
+| 30 | 70 | 133333 / 142995.2 / 166667 | 28571.4 | 14285.4 / 14285.4 | 60 (360.0) | 0:0, 5:166666, 9:300000, 13:433333, 18:600000, 22:733333, 26:866666, 30:1000000, 35:1166666, 39:1300000 |
+| 60 | 70 | 133333 / 142995.2 / 150000 | 14285.7 | 7142.6 / 7142.6 | 67 (402.0) | 0:0, 9:150000, 18:300000, 26:433333, 35:583333, 43:716666, 52:866666, 60:1000000, 69:1150000, 78:1300000 |
+| 120 | 70 | 141666 / 142874.4 / 150000 | 7142.9 | 3571.1 / 3571.1 | 67 (402.0) | 0:0, 18:150000, 35:291666, 52:433333, 69:575000, 86:716666, 103:858333, 120:1000000, 138:1150000, 155:1291666 |
+| 144 | 70 | 138889 / 142914.7 / 145834 | 5951.7 | 2975.7 / 2975.7 | 69 (414.0) | 0:0, 21:145833, 42:291666, 62:430555, 83:576388, 103:715277, 124:861111, 144:1000000, 165:1145833, 186:1291666 |
+
+  stall 2.0-2.5 s: NEW shots after stall [2500000, 2666666, 2800000, 2933333, 3100000]  min gap 133333
+  stall 2.0-2.5 s: REJECTED catch-up variant [2500000, 2533333, 2566666, 2600000, 2733333, 2866666, 3000000, 3166666]  min gap 33333
+  [ok] C7-S stall: NEW min gap >= 133333 (no burst)
+  [ok] C7-S stall: the catch-up variant does burst (min gap 33333) -> detector works
+
+== SUMMARY: 942 checks, 0 failures ==
