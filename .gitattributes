@@ -1,0 +1,4 @@
+# Measurement artifacts are hashed (SHA-256): keep LF on every platform so the hashes never depend on autocrlf.
+tools/measurement/** text eol=lf
+docs/measurement/** text eol=lf
+tests/measurement/** text eol=lf

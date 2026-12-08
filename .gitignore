@@ -25,3 +25,7 @@ Thumbs.db
 *.log
 .tmp/
 .temp/
+
+# Python bytecode (measurement tools)
+__pycache__/
+*.pyc
