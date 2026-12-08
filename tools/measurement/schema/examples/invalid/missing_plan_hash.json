@@ -1,0 +1,137 @@
+{
+  "build": {
+    "build_flags": {
+      "pilot_tools": false
+    },
+    "commit_sha": "b66760db99adc088d6622f9934d9302fb9355c1a",
+    "engine_version": "4.7.2.stable.official.ed1daf0bf",
+    "version_name": "0.1.0+b66760d"
+  },
+  "campaign": {
+    "criteria_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "position": 0,
+    "round": 1
+  },
+  "device": {
+    "android_version": {
+      "reason": "OS.get_version not verified on device",
+      "status": "UNAVAILABLE"
+    },
+    "display_refresh_physical_mhz": {
+      "status": "OK",
+      "value": 60000
+    },
+    "gpu_adapter": {
+      "status": "OK",
+      "value": "example-adapter"
+    },
+    "max_fps_configured": {
+      "status": "OK",
+      "value": 0
+    },
+    "model": {
+      "status": "OK",
+      "value": "example-device"
+    },
+    "os_name": {
+      "status": "OK",
+      "value": "Android"
+    },
+    "vsync_mode": {
+      "status": "OK",
+      "value": "VSYNC_ENABLED"
+    }
+  },
+  "device_results": {
+    "authority": "PROVISIONAL_DEVICE",
+    "decisive": {
+      "G1": "PASS",
+      "G2": "PASS",
+      "G3": "PASS",
+      "G4": "PASS",
+      "G5": "PASS",
+      "G6": "PASS"
+    },
+    "informative": {
+      "G7a": "PASS",
+      "G7b": "PASS",
+      "G7c": "PASS",
+      "G8": "PASS",
+      "S1": "NOT_MEASURED",
+      "tier": "P"
+    }
+  },
+  "display": {
+    "quality_profile": "low",
+    "scaling_3d_scale_permille": {
+      "status": "OK",
+      "value": 670
+    },
+    "shadow_atlas_size": {
+      "status": "OK",
+      "value": 1024
+    },
+    "viewport_h": {
+      "status": "OK",
+      "value": 576
+    },
+    "viewport_w": {
+      "status": "OK",
+      "value": 1280
+    }
+  },
+  "events": [
+    {
+      "t_us": 1000000,
+      "type": "NOTE"
+    }
+  ],
+  "frames": {
+    "count": 7200,
+    "encoding": "int64le",
+    "file": "frames.i64le"
+  },
+  "legacy_perf_monitor": {
+    "active": true,
+    "report_interval_s": 30,
+    "spike_threshold_us": 33300,
+    "warmup_s": 5,
+    "window_capacity": 18000
+  },
+  "limitations": {
+    "battery": {
+      "reason": "no_battery_api_in_godot",
+      "status": "NOT_MEASURED"
+    },
+    "gpu_time": {
+      "reason": "backend_gles_android_no_timestamp_queries",
+      "status": "NOT_MEASURED"
+    },
+    "presentation": {
+      "reason": "no_presentation_api_in_godot",
+      "status": "NOT_MEASURED"
+    },
+    "surfaceflinger": {
+      "reason": "requires_external_adb_capture",
+      "status": "NOT_MEASURED"
+    },
+    "temperature": {
+      "reason": "no_sensor_api_in_godot",
+      "status": "NOT_MEASURED"
+    }
+  },
+  "role": "OFFICIAL",
+  "schema": {
+    "name": "fist_peron.measurement.session",
+    "version": 1
+  },
+  "session_id": "0123456789abcdef0123456789abcdef",
+  "timing": {
+    "D_us": 120000000,
+    "E_us": 165000000,
+    "S0_us": 45000000,
+    "clock": "Time.get_ticks_usec",
+    "cold_us": 30000000,
+    "warmup_us": 5000000
+  }
+}
