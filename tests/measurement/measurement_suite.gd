@@ -11,15 +11,21 @@ const REQUIRED_TOP_KEYS := ["build", "campaign", "device", "device_results", "di
 	"limitations", "role", "schema", "session_id", "timing"]
 const LIMITATION_KEYS := ["battery", "gpu_time", "presentation", "surfaceflinger", "temperature"]
 const STATES := ["DONE", "PARTIAL", "PENDING", "EXCLUDED"]
+const V1_SHA256 := "8785c02a42272910391a4208fd3b3642cc91cd49a2cdaee50464b39f5e3b9032"
+const DECISIVE := ["G1", "G2", "G3", "G4", "G5", "G6"]
+const INFORMATIVE := ["G7a", "G7b", "G7c", "G8"]
+const AUDITED_CASES := ["E7b", "E8b", "E8c", "E9b", "E10b"]
 
 var _expect: Callable
 
 
 func run(expect: Callable) -> void:
 	_expect = expect
-	_check_hash_list(BASE + "reference_model/results/SHA256SUMS", BASE + "reference_model/", "oracle")
-	_check_hash_list(BASE + "schema/schema.sha256", BASE + "schema/", "schema")
+	_check_hash_list(BASE + "reference_model/results/SHA256SUMS", BASE + "reference_model/", "oracle", 13)
+	_check_hash_list(BASE + "schema/schema.sha256", BASE + "schema/", "schema", 2)
+	_check_hash_list(BASE + "golden/v2/SHA256SUMS", BASE, "golden2", 7)
 	_check_golden()
+	_check_golden_v2()
 	_check_schema_files()
 	_check_examples()
 	_check_traceability()
@@ -31,7 +37,7 @@ func _read(path: String) -> String:
 	return FileAccess.get_file_as_string(path)
 
 
-func _check_hash_list(list_path: String, root: String, label: String) -> void:
+func _check_hash_list(list_path: String, root: String, label: String, expected_entries: int) -> void:
 	var text := _read(list_path)
 	_expect.call(text != "", "%s hash list exists" % label)
 	var entries := 0
@@ -43,7 +49,7 @@ func _check_hash_list(list_path: String, root: String, label: String) -> void:
 		entries += 1
 		var actual := FileAccess.get_sha256(root + parts[1])
 		_expect.call(actual == parts[0], "%s file hash matches: %s" % [label, parts[1]])
-	_expect.call(entries >= 2, "%s hash list has entries (%d)" % [label, entries])
+	_expect.call(entries == expected_entries, "%s hash list has exactly %d entries (%d)" % [label, expected_entries, entries])
 
 
 func _check_golden() -> void:
@@ -54,6 +60,63 @@ func _check_golden() -> void:
 	_expect.call(data is Dictionary, "golden vectors parse as a JSON object")
 	if data is Dictionary:
 		_expect.call(data.get("format") == GOLDEN_FORMAT, "golden format tag is %s" % GOLDEN_FORMAT)
+
+
+func _worst(states: Array) -> String:
+	for worst in ["FAIL", "REVIEW", "NOT_MEASURED"]:
+		if states.has(worst):
+			return worst
+	return "PASS"
+
+
+func _check_golden_v2() -> void:
+	## Functional rule over data: verdict_decisive depends on validity + G1..G6 only.
+	_expect.call(FileAccess.get_sha256(BASE + "golden/cases.json") == V1_SHA256, "golden/1 historical vectors are byte-identical")
+	var v1 = JSON.parse_string(_read(BASE + "golden/cases.json"))
+	var v2 = JSON.parse_string(_read(BASE + "golden/v2/expectations.json"))
+	_expect.call(v1 is Dictionary and v2 is Dictionary, "golden/1 and golden/2 parse")
+	if not (v1 is Dictionary and v2 is Dictionary):
+		return
+	_expect.call(v2.get("format") == "fist_peron.measurement.golden/2", "golden/2 format tag")
+	_expect.call(v2["inputs"]["sha256"] == V1_SHA256, "golden/2 pins the golden/1 inputs")
+	_expect.call(v2["cases"].size() == 70 and v1["cases"].size() == 70, "golden/1 and golden/2 hold 70 cases")
+	var v1_by := {}
+	for c in v1["cases"]:
+		v1_by[c["id"]] = c
+	var consistent := true
+	var informative_only := 0
+	var decisive_fail := 0
+	var by_id := {}
+	for c in v2["cases"]:
+		by_id[c["id"]] = c["expected"]
+		var e: Dictionary = c["expected"]
+		if e["verdict_decisive"] == "INVALID":
+			consistent = consistent and e["validity"] == "INVALID" and not e.has("decisive")
+			continue
+		var states: Array = []
+		for k in DECISIVE:
+			states.append(e["decisive"][k])
+		var want := _worst(states)
+		if want == "PASS" and e.get("validity", "VALID") == "REVIEW":
+			want = "REVIEW"
+		consistent = consistent and e["verdict_decisive"] == want
+		if want == "PASS":
+			for k in INFORMATIVE:
+				if e["informative"][k] != "PASS":
+					informative_only += 1
+					break
+		if want == "FAIL":
+			decisive_fail += 1
+	_expect.call(consistent, "golden/2 verdict_decisive = worst(G1..G6) (+REVIEW validity), informative gates excluded")
+	_expect.call(informative_only >= 5, "golden/2 holds informative-only failures that stay PASS (%d)" % informative_only)
+	_expect.call(decisive_fail >= 5, "golden/2 holds decisive failures that are FAIL (%d)" % decisive_fail)
+	for id in AUDITED_CASES:
+		_expect.call(v1_by[id]["expected"]["verdict"] == "FAIL", "golden/1 keeps the historical verdict of %s" % id)
+		_expect.call(by_id[id]["verdict_decisive"] == "PASS", "golden/2 %s: informative failure leaves the decisive verdict PASS" % id)
+		var any_fail := false
+		for k in INFORMATIVE:
+			any_fail = any_fail or by_id[id]["informative"][k] == "FAIL"
+		_expect.call(any_fail, "golden/2 %s still reports its informative FAIL" % id)
 
 
 func _parse(path: String) -> Variant:
@@ -146,6 +209,7 @@ func _check_examples() -> void:
 
 func _check_traceability() -> void:
 	var seen := {}
+	var states := {}
 	var states_ok := true
 	for line in _read(TRACE).split("\n", false):
 		if not (line.begins_with("| R") and line.substr(3, 2).is_valid_int()):
@@ -153,8 +217,17 @@ func _check_traceability() -> void:
 		var cells := line.split("|", false)
 		var rid := cells[0].strip_edges()
 		seen[rid] = true
+		states[rid] = cells[6].strip_edges() if cells.size() > 6 else ""
 		if cells.size() < 8 or not STATES.has(cells[6].strip_edges()):
 			states_ok = false
+	for r in ["R10", "R12", "R20"]:
+		_expect.call(states.get(r, "") == "PENDING", "%s is PENDING in the traceability matrix" % r)
+	var done: Array = []
+	for r in states:
+		if states[r] == "DONE":
+			done.append(r)
+	done.sort()
+	_expect.call(done == ["R28", "R29"], "only R28 and R29 are DONE")
 	_expect.call(seen.size() == 43, "traceability matrix has 43 unique requirements (%d)" % seen.size())
 	var complete := true
 	for i in range(1, 44):
