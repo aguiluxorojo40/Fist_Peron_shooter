@@ -100,9 +100,19 @@ func _on_reloaded(_loaded: int) -> void:
 	sfx.play(SND_RELOAD, -6.0)
 
 
+## Depth in front of the camera where a tracer may start: the preferred 0.7 m, but never at or beyond the hit, so a
+## wall right at the barrel gets a short forward tracer instead of one that starts behind it. Any depth along the same
+## screen ray keeps the tracer on the barrel's screen line.
+static func tracer_start_depth(hit_distance: float, preferred: float = 0.7, minimum: float = 0.06) -> float:
+	if not is_finite(hit_distance):
+		return preferred
+	return clampf(hit_distance * 0.5, minimum, preferred)
+
+
 func _tracer_start(result: Dictionary) -> Vector3:
 	if _muzzle_world_override.is_valid():
-		return _muzzle_world_override.call()
+		var hit_distance := (result["origin"] as Vector3).distance_to(result["end"] as Vector3)
+		return _muzzle_world_override.call(tracer_start_depth(hit_distance))
 	if is_instance_valid(_muzzle):
 		return _muzzle.global_position
 	return result["origin"]

@@ -49,6 +49,8 @@ func _run() -> void:
 	await _test_quality_profiles()
 	await _test_combat_chain()
 	await _test_visual_audit_pipeline()
+	await _test_weapon_alignment()
+	await _test_crosshair_centering()
 	await _test_pause_menu_touch()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
@@ -941,6 +943,182 @@ func _test_visual_audit_pipeline() -> void:
 	_expect((overlay.get_node("Center/Panel/AuditStatus") as Label).text.contains("ZIP:"), "the overlay shows where the ZIP was written")
 	DirAccess.remove_absolute(String(overlay_result.get("zip_path", "")))
 	overlay.free()
+
+
+# --- DEF-01: crosshair / barrel / tracer coherence (synthetic evidence; the device check is separate) ----------
+
+func _angle_between_lines(a: Vector2, b: Vector2) -> float:
+	var d := absf(rad_to_deg(a.angle_to(b)))
+	return minf(d, 180.0 - d)
+
+
+func _line_point_distance(origin: Vector2, direction: Vector2, point: Vector2) -> float:
+	return absf(direction.normalized().cross(point - origin))
+
+
+func _make_wall(distance: float) -> StaticBody3D:
+	var wall := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(80, 40, 1)
+	shape.shape = box
+	wall.add_child(shape)
+	wall.collision_layer = 1 << 19  # the hitscan ray (all layers) sees it, the player's body (layer 1) is not pushed by it
+	get_tree().root.add_child(wall)
+	wall.global_position = Vector3(0, 1.58, -(distance + 0.5))  # front face exactly `distance` from the camera
+	return wall
+
+
+func _test_weapon_alignment() -> void:
+	var window := get_window()
+	var saved_size := window.size
+	var saved_fov := GameSettings.vertical_fov
+	var checked_convergence := false
+	for res in [Vector2i(1280, 720), Vector2i(1600, 720), Vector2i(1024, 768), Vector2i(2400, 1080)]:
+		for vfov in [45.0, 60.0, 90.0]:
+			window.size = res
+			GameSettings.vertical_fov = vfov
+			await get_tree().process_frame
+			var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+			get_tree().root.add_child(player)
+			player.set_physics_process(false)
+			(player.get_node("StateMachine") as Node).set_physics_process(false)  # no gravity: the camera must stay put
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var tag := "%s fov %d" % [res, int(vfov)]
+			var rig := player.get_node("ViewModelRig") as WeaponPresentationController
+			var wcam := rig.get_weapon_camera()
+			var cam := player.get_node("Head/Camera3D") as Camera3D
+			var model := rig.get_view_model()
+			var visible_size := cam.get_viewport().get_visible_rect().size
+			var center := visible_size * 0.5
+			var to_screen := visible_size / Vector2(rig.get_node("SubViewport").size)
+			var muzzle_px := wcam.unproject_position(model.muzzle.global_position) * to_screen
+			var dir := -model.muzzle.global_basis.z
+			var far_px := wcam.unproject_position(model.muzzle.global_position + dir * 500.0) * to_screen
+
+			# 2D: the drawn barrel, the muzzle->crosshair line (= the tracer's screen line) and the crosshair are collinear.
+			var barrel_2d := far_px - muzzle_px
+			var tracer_2d := center - muzzle_px
+			_expect(_angle_between_lines(barrel_2d, tracer_2d) < 1.0, "barrel and tracer lines agree on screen (%s)" % tag)
+			_expect(_line_point_distance(muzzle_px, barrel_2d, center) < 3.0, "the barrel line passes through the crosshair (%s)" % tag)
+
+			# 3D: the barrel axis really crosses the camera axis at the convergence distance, and only there.
+			var distance: float = float(rig.get("convergence_distance")) if rig.get("convergence_distance") != null else 25.0
+			var origin := model.muzzle.global_position
+			var wcam_inv := wcam.global_transform.affine_inverse()
+			var o_c := wcam_inv * origin
+			var d_c := wcam_inv.basis * dir
+			var t_conv := (-distance - o_c.z) / d_c.z
+			var at_conv := o_c + d_c * t_conv
+			_expect(Vector2(at_conv.x, at_conv.y).length() < 0.002, "the barrel axis crosses the camera axis at the convergence distance (%s)" % tag)
+			var t_near := (-3.0 - o_c.z) / d_c.z
+			var at_near := o_c + d_c * t_near
+			_expect(Vector2(at_near.x, at_near.y).length() > 0.01, "away from the convergence distance the 3D axes differ: 2D collinearity is not 3D convergence (%s)" % tag)
+
+			# Ray, impact and tracer for near, medium and far walls.
+			var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+			var feedback := weapon.get_node("Feedback") as WeaponFeedbackController
+			for wall_distance: float in [0.3, 0.5, 0.7, 1.0, 3.0, 10.0, 40.0]:
+				var wall := _make_wall(wall_distance)
+				await get_tree().physics_frame
+				await get_tree().physics_frame
+				var shots: Array[Dictionary] = []
+				var collect := func(r: Dictionary) -> void: shots.append(r)
+				weapon.fired.connect(collect)
+				weapon._next_fire_time_usec = 0
+				var live_muzzle_px := wcam.unproject_position(model.muzzle.global_position) * to_screen  # earlier shots leave recoil residue
+				weapon.fire()
+				weapon.fired.disconnect(collect)
+				var wtag := "%s wall %.1f m" % [tag, wall_distance]
+				if shots.is_empty():
+					_expect(false, "the weapon fired at the wall (%s)" % wtag)
+					wall.free()
+					continue
+				var shot := shots[0]
+				_expect(bool(shot["hit"]) and absf(cam.global_position.distance_to(shot["position"]) - wall_distance) < 0.01, "the ray hits the wall at its distance (%s)" % wtag)
+				_expect((shot["origin"] as Vector3).distance_to(cam.global_position) < 0.001 and (((shot["end"] as Vector3) - (shot["origin"] as Vector3)).normalized()).dot(-cam.global_basis.z) > 0.99999, "the ray starts at the camera and follows its forward axis (%s)" % wtag)
+				var impact_px := cam.unproject_position(shot["position"])
+				_expect(impact_px.distance_to(center) < 0.5, "the impact projects onto the crosshair (%s)" % wtag)
+				var start: Vector3 = feedback._tracer_start(shot)
+				var end: Vector3 = shot["end"]
+				var travel := (shot["position"] as Vector3) - start
+				_expect(travel.dot(-cam.global_basis.z) > 0.0, "the tracer starts in front of the impact, never behind it (%s)" % wtag)
+				_expect(travel.length() < wall_distance + 0.001 and travel.length() > 0.0, "the tracer segment is forward-pointing and no longer than the hit distance (%s)" % wtag)
+				_expect(-cam.global_basis.z.dot(start - cam.global_position) > cam.near, "the tracer starts beyond the near plane (%s)" % wtag)
+				if wall_distance >= 1.0:
+					_expect(cam.unproject_position(start).distance_to(live_muzzle_px) < 2.0, "the tracer leaves the barrel tip on screen (%s)" % wtag)
+					_expect(_line_point_distance(cam.unproject_position(start), center - cam.unproject_position(start), cam.unproject_position(end)) < 1.0, "tracer start, end and crosshair are collinear on screen (%s)" % wtag)
+				wall.free()
+
+			# Recoil and flash survive the change: the pivot kicks, then settles back so the alignment is unchanged.
+			var wall := _make_wall(10.0)
+			await get_tree().physics_frame
+			weapon._next_fire_time_usec = 0
+			weapon.fire()
+			_expect(feedback.recoil.get_offset().z > 0.0 and feedback.recoil.get_pitch_degrees() > 0.0, "firing kicks the weapon back and up (%s)" % tag)
+			_expect(feedback.flash != null and feedback.flash.visible, "the muzzle flash plays (%s)" % tag)
+			var settle := 0
+			while (feedback.recoil.get_offset().length() > 0.0005 or absf(feedback.recoil.get_pitch_degrees()) > 0.05) and settle < 600:
+				await get_tree().process_frame
+				settle += 1
+			_expect(settle < 600, "the recoil settles back to rest (%s)" % tag)
+			var settled_px := wcam.unproject_position(model.muzzle.global_position) * to_screen
+			_expect(settled_px.distance_to(muzzle_px) < 3.0, "after recoil the muzzle returns to its aligned rest position (%s)" % tag)
+			wall.free()
+			for action in InputMap.get_actions():
+				Input.action_release(action)
+			player.free()
+	GameSettings.vertical_fov = saved_fov
+	window.size = saved_size
+	await get_tree().process_frame
+
+
+func _test_weapon_convergence_math() -> void:
+	var muzzle := Vector3(0.0, 0.004, -0.515)
+	var position := Vector3(0.13, -0.085, -0.52)
+	for distance: float in [2.0, 10.0, 25.0, 100.0]:
+		var solved: Dictionary = WeaponPresentationController.solve_convergence(position, muzzle, 0.7, distance)
+		_expect(bool(solved["valid"]) and int(solved["iterations"]) <= WeaponPresentationController.MAX_CONVERGENCE_ITERATIONS, "convergence solves within the iteration cap at %.0f m" % distance)
+		_expect(float(solved["error"]) < WeaponPresentationController.CONVERGENCE_TOLERANCE_M, "convergence error is under tolerance at %.0f m" % distance)
+		var basis: Basis = solved["basis"]
+		_expect(is_equal_approx(basis.get_scale().x, 0.7) and is_equal_approx(basis.get_scale().y, 0.7) and is_equal_approx(basis.get_scale().z, 0.7), "the solved basis keeps the model scale")
+		var tip := position + basis * muzzle
+		var axis := -basis.z.normalized()
+		var t := (-distance - tip.z) / axis.z
+		var crossing := tip + axis * t
+		_expect(Vector2(crossing.x, crossing.y).length() < 1e-4, "the solved barrel crosses the camera axis at %.0f m" % distance)
+	for bad: float in [0.0, -5.0, 0.3, INF, NAN]:
+		var invalid: Dictionary = WeaponPresentationController.solve_convergence(position, muzzle, 0.7, bad)
+		_expect(not bool(invalid["valid"]) and (invalid["basis"] as Basis).is_equal_approx(Basis.IDENTITY.scaled(Vector3.ONE * 0.7)), "an invalid convergence distance (%s) falls back to a straight scaled barrel" % str(bad))
+	_expect(not bool(WeaponPresentationController.solve_convergence(position, muzzle, 0.0, 25.0)["valid"]), "a non-positive model scale is rejected")
+	_expect(not bool(WeaponPresentationController.solve_convergence(Vector3(NAN, 0, 0), muzzle, 0.7, 25.0)["valid"]), "a non-finite model position is rejected")
+
+
+func _test_crosshair_centering() -> void:
+	_test_weapon_convergence_math()
+	var window := get_window()
+	var saved_size := window.size
+	for res in [Vector2i(1280, 720), Vector2i(1600, 720), Vector2i(1024, 768), Vector2i(2400, 1080)]:
+		window.size = res
+		await get_tree().process_frame
+		var hud := (load("res://scenes/ui/hud.tscn") as PackedScene).instantiate()
+		get_tree().root.add_child(hud)
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var crosshair := hud.get_node("Crosshair") as Crosshair
+		_expect(crosshair != null, "the HUD crosshair is the symmetric drawn control (%s)" % res)
+		if crosshair != null:
+			var center := get_viewport().get_visible_rect().size * 0.5
+			_expect(crosshair.get_global_rect().get_center().distance_to(center) < 0.01, "the crosshair control is centred on the screen (%s)" % res)
+			var arms := crosshair.get_arm_rects()
+			var bounds := arms[0].merge(arms[1])
+			_expect(bounds.get_center().distance_to(crosshair.size * 0.5) < 0.001, "the drawn arms are centred in the control (%s)" % res)
+			_expect(is_equal_approx(arms[0].get_center().x, arms[1].get_center().x) and is_equal_approx(arms[0].get_center().y, arms[1].get_center().y), "both arms share the same centre (%s)" % res)
+			_expect(is_equal_approx(arms[0].size.x, arms[1].size.y) and is_equal_approx(arms[0].size.y, arms[1].size.x), "the arms are identical when rotated (%s)" % res)
+		hud.free()
+	window.size = saved_size
+	await get_tree().process_frame
 
 
 # --- Weapon feedback (ADR-0012) -----------------------------------------------------------------
