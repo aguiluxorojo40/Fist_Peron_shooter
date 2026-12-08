@@ -49,6 +49,7 @@ func _run() -> void:
 	await _test_quality_profiles()
 	await _test_combat_chain()
 	await _test_visual_audit_pipeline()
+	await _test_pause_menu_touch()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -246,6 +247,179 @@ func _test_pause_overlay() -> void:
 	EventBus.gameplay_pause_changed.emit(false)
 	_expect(not overlay.visible, "pause overlay hides on resume")
 	overlay.free()
+
+func _tree_has_class(node: Node, cls: String) -> bool:
+	if node.is_class(cls):
+		return true
+	for child in node.get_children():
+		if _tree_has_class(child, cls):
+			return true
+	return false
+
+
+## Injects through the real viewport input pipeline in viewport coordinates (local), like a finger on the stretched UI.
+func _inject(event: InputEvent) -> void:
+	get_tree().root.push_input(event, true)
+	await get_tree().process_frame
+
+
+func _tap(pos: Vector2, finger := 1) -> void:
+	await _inject(_touch(finger, true, pos))
+	await _inject(_touch(finger, false, pos))
+
+
+func _click(pos: Vector2) -> void:
+	var move := InputEventMouseMotion.new()
+	move.position = pos
+	move.global_position = pos
+	await _inject(move)
+	var down := InputEventMouseButton.new()
+	down.button_index = MOUSE_BUTTON_LEFT
+	down.position = pos
+	down.global_position = pos
+	down.pressed = true
+	await _inject(down)
+	var up := down.duplicate() as InputEventMouseButton
+	up.pressed = false
+	await _inject(up)
+
+
+func _key_tap(keycode: Key) -> void:
+	var event := InputEventKey.new()
+	event.keycode = keycode
+	event.physical_keycode = keycode
+	event.pressed = true
+	await _inject(event)
+	var release := event.duplicate() as InputEventKey
+	release.pressed = false
+	await _inject(release)
+
+
+## DEF-02: with emulate_mouse_from_touch=false the old OptionButton popup ignored touch and swallowed every later tap.
+## Synthetic evidence only: it cannot replace a physical-device check.
+func _test_pause_menu_touch() -> void:
+	_expect(ProjectSettings.get_setting("input_devices/pointing/emulate_mouse_from_touch") == false, "touch-to-mouse emulation stays off so touches never fire the mouse-bound fire action")
+	var window := get_window()
+	var saved_size := window.size
+	var saved_quality := GameSettings.quality
+	window.size = Vector2i(1280, 720)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var main := (load("res://scenes/boot/main.tscn") as PackedScene).instantiate()
+	get_tree().root.add_child(main)
+	var overlay := main.get_node("PauseOverlay") as PauseOverlay
+	var mobile := main.find_child("MobileControls", true, false) as MobileControls
+	mobile.visible = true  # headless has no touchscreen
+	mobile.set_process_input(true)
+	mobile.set_process_unhandled_input(true)
+	var panel := overlay.get_node("Center/Panel")
+	var resume := panel.get_node("Resume") as Button
+	var copy_log := panel.get_node("CopyLog") as Button
+	var audit := panel.get_node("FullAudit") as Button
+	var selector := panel.get_node("QualitySelector") as HBoxContainer
+	var size := get_viewport().get_visible_rect().size
+	var fire_center := Vector2(size.x * 0.86, size.y * 0.76)
+
+	# Finger 0 holds FIRE while the app is paused (focus loss / Android back).
+	await _inject(_touch(0, true, fire_center))
+	_expect(Input.is_action_pressed("fire") and mobile.get_active_touch_count() == 1, "a finger on the FIRE button fires before pausing")
+	AppLifecycle.request_pause()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_expect(get_tree().paused and overlay.visible, "the pause menu is visible and the tree paused")
+	_expect(not Input.is_action_pressed("fire") and mobile.get_active_touch_count() == 0, "pausing releases FIRE and the fingers owned by gameplay")
+
+	# Every profile can be selected by touch, with the tree paused: press, signal, state change and persistence.
+	for round in 2:
+		for profile in [&"low", &"medium", &"high"]:
+			var button := overlay.get_quality_button(profile)
+			await _tap(button.get_global_rect().get_center())
+			_expect(button.button_pressed and GameSettings.quality == profile, "touching %s selects that profile while paused (round %d)" % [profile, round])
+			var others_pressed := 0
+			for other in selector.get_children():
+				others_pressed += 1 if (other as Button).button_pressed and other != button else 0
+			_expect(others_pressed == 0, "profile selection is mutually exclusive (%s)" % profile)
+			GameSettings.quality = &"medium" if profile != &"medium" else &"high"
+			GameSettings.load_settings()
+			_expect(GameSettings.quality == profile, "the %s profile is persisted to disk" % profile)
+	_expect(not Input.is_action_pressed("fire"), "using the menu never fires")
+
+	# A tap on gameplay controls beneath the menu does nothing while paused.
+	await _tap(fire_center, 2)
+	_expect(not Input.is_action_pressed("fire") and mobile.get_active_touch_count() == 0, "touches on controls under the pause menu start no gameplay action")
+
+	# COPY LOG by touch.
+	var presses := {"copy": 0}
+	var counter := func() -> void: presses["copy"] += 1
+	copy_log.pressed.connect(counter)
+	await _tap(copy_log.get_global_rect().get_center())
+	_expect(presses["copy"] == 1 and overlay.get_node("Center/Panel/LogInfo").text.begins_with("Copied"), "touching COPY LOG runs the copy action")
+	copy_log.pressed.disconnect(counter)
+
+	# Ten pause/resume cycles with a finger held across the transition, resuming by touch.
+	for cycle in 10:
+		if get_tree().paused:
+			await _tap(resume.get_global_rect().get_center())
+		_expect(not get_tree().paused and not overlay.visible, "RESUME by touch resumes (cycle %d)" % cycle)
+		await _inject(_touch(0, true, fire_center))
+		AppLifecycle.request_pause()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		_expect(get_tree().paused and overlay.visible and not Input.is_action_pressed("fire"), "pause releases FIRE (cycle %d)" % cycle)
+		await _inject(_touch(0, false, fire_center))  # the original finger lifts after the menu opened
+		_expect(not Input.is_action_pressed("fire"), "lifting the finger that opened the menu fires nothing (cycle %d)" % cycle)
+	await _tap(resume.get_global_rect().get_center())
+	_expect(not get_tree().paused, "the last RESUME touch resumes")
+
+	# Mouse and keyboard keep working.
+	AppLifecycle.request_pause()
+	await get_tree().process_frame
+	await _click(overlay.get_quality_button(&"low").get_global_rect().get_center())
+	_expect(GameSettings.quality == &"low", "a mouse click selects a profile")
+	var medium := overlay.get_quality_button(&"medium")
+	medium.grab_focus()
+	await _key_tap(KEY_ENTER)
+	_expect(GameSettings.quality == &"medium", "Enter on a focused profile button selects it")
+	await _click(resume.get_global_rect().get_center())
+	_expect(not get_tree().paused, "a mouse click on RESUME resumes")
+	AppLifecycle.request_pause()
+	await get_tree().process_frame
+	resume.grab_focus()
+	await _key_tap(KEY_ENTER)
+	_expect(not get_tree().paused, "Enter on RESUME resumes")
+
+	# Layout: every control fits the screen without overlaps at several resolutions and aspect ratios.
+	AppLifecycle.request_pause()
+	await get_tree().process_frame
+	for res in [Vector2i(1280, 720), Vector2i(1600, 720), Vector2i(2400, 1080), Vector2i(1024, 768), Vector2i(960, 540)]:
+		window.size = res
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var screen := get_viewport().get_visible_rect()
+		var controls: Array[Control] = [resume, copy_log, audit]
+		for child in selector.get_children():
+			controls.append(child as Control)
+		for i in controls.size():
+			var rect := controls[i].get_global_rect()
+			_expect(screen.encloses(rect), "%s fits the screen at %s" % [controls[i].name, res])
+			_expect(rect.size.y >= 72.0 and rect.size.x >= 96.0, "%s keeps a touch-sized target at %s" % [controls[i].name, res])
+			for j in range(i + 1, controls.size()):
+				_expect(not rect.intersects(controls[j].get_global_rect()), "%s and %s do not overlap at %s" % [controls[i].name, controls[j].name, res])
+		await _tap(overlay.get_quality_button(&"low").get_global_rect().get_center())
+		_expect(GameSettings.quality == &"low", "touch selection works at %s" % res)
+		await _tap(overlay.get_quality_button(&"high").get_global_rect().get_center())
+		_expect(GameSettings.quality == &"high", "touch selection of HIGH works at %s" % res)
+	await _tap(resume.get_global_rect().get_center())
+	_expect(not get_tree().paused, "RESUME by touch works after the resolution sweep")
+
+	for action in InputMap.get_actions():
+		Input.action_release(action)
+	GameSettings.quality = saved_quality
+	GameSettings.save_settings()
+	window.size = saved_size
+	main.free()
+	await get_tree().process_frame
+
 
 func _write_raw(path: String, text: String) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
@@ -1034,7 +1208,10 @@ func _test_perf_stats() -> void:
 func _test_quality_profiles() -> void:
 	var pause_scene := load("res://scenes/ui/pause_overlay.tscn") as PackedScene
 	var pause_ui := pause_scene.instantiate() as PauseOverlay
-	_expect(pause_ui.get_node_or_null("Center/Panel/QualitySelector") is OptionButton, "the pause menu exposes a selectable mobile quality profile")
+	get_tree().root.add_child(pause_ui)
+	var selector := pause_ui.get_node_or_null("Center/Panel/QualitySelector")
+	_expect(selector is HBoxContainer and selector.get_child_count() == QualityProfile.ALL.size(), "the pause menu exposes one toggle button per quality profile")
+	_expect(not _tree_has_class(pause_ui, "OptionButton") and not _tree_has_class(pause_ui, "PopupMenu"), "the pause menu has no popup-based controls (they ignore touch without mouse emulation)")
 	pause_ui.free()
 	for name in QualityProfile.ALL:
 		var p := QualityProfile.get_profile(name)
