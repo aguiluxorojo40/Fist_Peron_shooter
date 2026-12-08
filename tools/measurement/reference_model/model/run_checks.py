@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Runs every check of the spec-v3 reference model. Exit code 0 only if ALL checks pass.
-Usage:  python3 run_checks.py [outdir]     (default outdir = ../results)
+Usage:  python3 run_checks.py OUTDIR [--overwrite]
+OUTDIR is mandatory (no default): the committed results/ folder is historical evidence and is never
+written implicitly. Existing output files are refused unless --overwrite is given.
 """
 import hashlib
 import json
@@ -15,12 +17,15 @@ from fractions import Fraction
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import evidence_io  # noqa: E402
 import c7          # noqa: E402
 import cases       # noqa: E402
 import gates as g  # noqa: E402
 import session     # noqa: E402
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "results")
+OUT, OVERWRITE = evidence_io.parse_args(sys.argv, "run_checks.py OUTDIR [--overwrite]")
+evidence_io.refuse_existing([os.path.join(OUT, n) for n in
+                             ("cases_table.md", "c7_table.md", "c7_sim_table.md", "results.json")], OVERWRITE)
 os.makedirs(OUT, exist_ok=True)
 FAILS, CHECKS = [], [0]
 
@@ -82,7 +87,7 @@ def run_catalogue():
                 m["run"], "%s / %s" % (fnum(m["w1"]), fnum(m["w5"])), nonpass))
     hdr = ("| ID | layer | validity | n | T (us) | P95 | P99 | c50/c100 | run | min phi 1s / 5s | non-PASS gates |\n"
            "|---|---|---|---|---|---|---|---|---|---|---|\n")
-    open(os.path.join(OUT, "cases_table.md"), "w").write(hdr + "\n".join(rows) + "\n")
+    evidence_io.write_text(os.path.join(OUT, "cases_table.md"), hdr + "\n".join(rows) + "\n", OVERWRITE)
     print("  %d cases evaluated" % len(results))
     print(hdr + "\n".join(rows))
     return results
@@ -331,7 +336,7 @@ def c7_table():
     hdr = ("| # | case | previous state | action | late (now-next) | decision | new state | next shot slot |\n"
            "|---|---|---|---|---|---|---|---|\n")
     text = hdr + "\n".join(rows) + "\n"
-    open(os.path.join(OUT, "c7_table.md"), "w").write(text)
+    evidence_io.write_text(os.path.join(OUT, "c7_table.md"), text, OVERWRITE)
     print(text)
     # explicit post-conditions (hand-derived)
     def run(rpm, seq):
@@ -433,7 +438,7 @@ def c7_simulation():
         stats[fps] = (len(shots), len(old))
     check("C7-S old rule misses the nominal count at 30 fps (60 shots) -> regression detector", stats[30][1] == 60 and stats[30][0] == 70)
     text = "\n".join(lines) + "\n"
-    open(os.path.join(OUT, "c7_sim_table.md"), "w").write(text)
+    evidence_io.write_text(os.path.join(OUT, "c7_sim_table.md"), text, OVERWRITE)
     print(text)
     # stall of 500 ms at 30 fps
     times = [t for t in c7.update_times(30, 4_000_000) if not (2_000_000 < t < 2_500_000)]
@@ -468,7 +473,7 @@ def main():
     c7_simulation()
     summary = dict(python=platform.python_version(), checks=CHECKS[0], failures=len(FAILS),
                    fail_detail=[list(f) for f in FAILS], cases=results)
-    json.dump(summary, open(os.path.join(OUT, "results.json"), "w"), indent=1, default=str)
+    evidence_io.write_text(os.path.join(OUT, "results.json"), json.dumps(summary, indent=1, default=str), OVERWRITE)
     print("\n== SUMMARY: %d checks, %d failures ==" % (CHECKS[0], len(FAILS)))
     for f in FAILS:
         print("  FAIL:", f)

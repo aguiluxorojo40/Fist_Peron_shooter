@@ -6,7 +6,9 @@ The vectors are the single conformance contract for every other implementation
 reference model, never typed by hand; run_checks.py separately proves that the model agrees
 with the hand-derived expectations of cases.py.
 
-Usage: python3 gen_golden.py [output_path]      (default: cases.json next to this file)
+Usage: python3 gen_golden.py OUTPUT_PATH [--overwrite]
+OUTPUT_PATH is mandatory. The committed cases.json is the historical golden/1 evidence: it is never
+written by default and an existing file is refused unless --overwrite is given.
 Deterministic: same model + same Python semantics => byte-identical output.
 Series are stored run-length encoded: [[value, count], ...].
 Rational numbers are strings: "24" for integers, "p/q" otherwise (never floats).
@@ -19,6 +21,7 @@ from fractions import Fraction
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "reference_model", "model"))
+import evidence_io  # noqa: E402
 import cases        # noqa: E402
 import gates as g   # noqa: E402
 import session      # noqa: E402
@@ -92,10 +95,10 @@ def dumps(obj):
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "cases.json")
+    path, overwrite = evidence_io.parse_args(sys.argv, "gen_golden.py OUTPUT_PATH [--overwrite]")
+    evidence_io.refuse_existing([path], overwrite)
     text = dumps(build())
-    with open(path, "w", newline="\n") as f:
-        f.write(text)
+    evidence_io.write_text(path, text, overwrite)
     print("%s  %d bytes  sha256=%s" % (path, len(text), hashlib.sha256(text.encode()).hexdigest()))
 
 

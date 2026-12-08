@@ -41,11 +41,11 @@ class ReferenceModelIntegrity(unittest.TestCase):
                 digest, rel = line.strip().split("  ", 1)
                 self.assertEqual(sha256_file(os.path.join(MODEL, rel)), digest, rel)
                 n += 1
-        self.assertEqual(n, 11)
+        self.assertEqual(n, 13)   # 11 v3 files + decision.py + evidence_io.py
 
     def test_run_checks_passes_and_reproduces_committed_results(self):
         with tempfile.TemporaryDirectory() as out:
-            r = subprocess.run([sys.executable, os.path.join(MODEL, "model", "run_checks.py"), out],
+            r = subprocess.run([sys.executable, "-B", os.path.join(MODEL, "model", "run_checks.py"), out],
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-2000:])
             self.assertIn("942 checks, 0 failures", r.stdout)
