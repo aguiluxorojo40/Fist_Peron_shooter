@@ -105,7 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           base="$(sed -n 's/^version\/name="\(.*\)"/\1/p' export_presets.cfg)"
-          version_name="${base}+${GITHUB_SHA::7}"
+          version_name="${base}+${GITHUB_SHA::7}.r${GITHUB_RUN_NUMBER}"
           sed -i "s|^version/code=.*|version/code=${GITHUB_RUN_NUMBER}|; s|^version/name=.*|version/name=\"${version_name}\"|" export_presets.cfg
           sed -i "s|^config/version=.*|config/version=\"${version_name}\"|; s|^config/build_commit=.*|config/build_commit=\"${GITHUB_SHA}\"|" project.godot
           grep -E '^version/(code|name)=' export_presets.cfg
