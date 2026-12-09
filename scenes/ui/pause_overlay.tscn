@@ -59,6 +59,12 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 24
 text = "FULL VISUAL AUDIT"
 
+[node name="Diagnostics" type="Button" parent="Center/Panel"]
+custom_minimum_size = Vector2(320, 72)
+layout_mode = 2
+theme_override_font_sizes/font_size = 24
+text = "DIAGNÓSTICOS"
+
 [node name="AuditPreview" type="TextureRect" parent="Center/Panel"]
 visible = false
 custom_minimum_size = Vector2(320, 180)

@@ -11,11 +11,13 @@ const SELECTED_BORDER := Color(0.75, 0.95, 1.0)
 @onready var _copy_button: Button = $Center/Panel/CopyLog
 @onready var _log_info: Label = $Center/Panel/LogInfo
 @onready var _audit_button: Button = $Center/Panel/FullAudit
+@onready var _diag_button: Button = $Center/Panel/Diagnostics
 @onready var _quality_selector: HBoxContainer = $Center/Panel/QualitySelector
 @onready var _audit_preview: TextureRect = $Center/Panel/AuditPreview
 @onready var _audit_status: Label = $Center/Panel/AuditStatus
 
 var _audit_running := false
+var _diagnostics: DiagnosticsPanel
 
 
 func _ready() -> void:
@@ -24,6 +26,7 @@ func _ready() -> void:
 	_resume_button.pressed.connect(_on_resume_pressed)
 	_copy_button.pressed.connect(copy_log_to_clipboard)
 	_audit_button.pressed.connect(_on_audit_pressed)
+	_diag_button.pressed.connect(open_diagnostics)
 	_populate_quality_selector()
 	_sync_quality_selector()
 	EventBus.gameplay_pause_changed.connect(_on_pause_changed)
@@ -117,6 +120,16 @@ func copy_log_to_clipboard() -> int:
 	return lines.size()
 
 
+## Opens the "Diagnósticos" panel (history, export, share, import). Returns it, or the already-open one.
+func open_diagnostics() -> DiagnosticsPanel:
+	if _diagnostics != null and is_instance_valid(_diagnostics):
+		return _diagnostics
+	_diagnostics = preload("res://scenes/ui/diagnostics_panel.tscn").instantiate()
+	_diagnostics.audit_requested.connect(func(): start_visual_audit())
+	add_child(_diagnostics)
+	return _diagnostics
+
+
 func is_audit_running() -> bool:
 	return _audit_running
 
@@ -157,6 +170,7 @@ func _set_buttons_disabled(disabled: bool) -> void:
 	_resume_button.disabled = disabled
 	_copy_button.disabled = disabled
 	_audit_button.disabled = disabled
+	_diag_button.disabled = disabled
 	for button in _quality_selector.get_children():
 		(button as BaseButton).disabled = disabled
 
@@ -169,7 +183,6 @@ func _describe_result(result: Dictionary) -> String:
 	if not bool(result.get("real_renderer", false)):
 		text += "\n(no real renderer: image tests skipped)"
 	text += "\nZIP: %s" % result.get("zip_path", "?")
-	var download: Dictionary = result.get("download_copy", {})
-	if bool(download.get("attempted", false)):
-		text += "\nDownloads copy: %s" % ("OK" if bool(download.get("ok", false)) else "FAILED (%s)" % download.get("error", "?"))
+	if bool(result.get("export_queued", false)):
+		text += "\nExport a Download/FPS/ en cola (ver DIAGNÓSTICOS)"
 	return text + "\nSummary copied to clipboard"

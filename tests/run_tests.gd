@@ -53,6 +53,7 @@ func _run() -> void:
 	await _test_quality_profiles()
 	await _test_combat_chain()
 	await _test_visual_audit_pipeline()
+	await _test_diagnostic_export()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -793,6 +794,15 @@ func _test_engine_errors_are_logged() -> void:
 	_expect(overlay.copy_log_to_clipboard() > 0, "COPY LOG copies the recent log lines")
 	EventBus.gameplay_pause_changed.emit(false)
 	overlay.free()
+
+
+func _test_diagnostic_export() -> void:
+	var suite: Node = preload("res://tests/diagnostic_export_tests.gd").new()
+	add_child(suite)
+	await suite.run()
+	_assertions += suite.assertions
+	_failures += suite.failures
+	suite.queue_free()
 
 
 func _expect(condition: bool, description: String) -> void:

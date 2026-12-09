@@ -17,6 +17,7 @@ SaveManager="*res://scripts/core/save_manager.gd"
 AppLifecycle="*res://scripts/core/app_lifecycle.gd"
 GameSettings="*res://scripts/core/game_settings.gd"
 PerfMonitor="*res://scripts/core/perf_monitor.gd"
+DiagnosticExport="*res://scripts/diagnostics/export/diagnostic_export_autoload.gd"
 [debug]
 file_logging/enable_file_logging.android=true
 [display]

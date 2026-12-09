@@ -36,7 +36,7 @@ func _process(delta: float) -> void:
 		_frame_ms.append(delta * 1000.0)
 
 
-## Runs every test and writes the ZIP. Returns {zip_path, summary, clipboard, download_copy, real_renderer}.
+## Runs every test and writes the ZIP. Returns {zip_path, summary, clipboard, export_queued, real_renderer}.
 func run(out_dir: String = BASE_DIR) -> Dictionary:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_running = true
@@ -1253,20 +1253,18 @@ func _finish(out_dir: String) -> Dictionary:
 	zip_path = abs_dir.path_join(file_name)
 	var log_tail := "\n".join(LogService.get_recent_lines(300, true)) if get_tree().root.has_node("LogService") else "(LogService no disponible)"
 	var err := report.write_zip(zip_path, {"device.json": JSON.stringify(report.meta, "\t"), "log_tail.txt": log_tail})
-	var download := {"attempted": false}
-	if err == OK and OS.has_feature("android"):
-		var dl := OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS)
-		download = {"attempted": true, "target": dl.path_join(file_name)}
-		var cerr := DirAccess.copy_absolute(zip_path, dl.path_join(file_name))
-		download["ok"] = cerr == OK
-		download["error"] = error_string(cerr)
+	# Publishing to Download/FPS/ is the DiagnosticExport service's job (background, verified, numbered).
+	var export_queued := false
+	if err == OK and get_tree().root.has_node("DiagnosticExport"):
+		DiagnosticExport.notify_new_file(zip_path)
+		export_queued = OS.has_feature("android")
 	var summary := report.summary()
 	if get_tree().root.has_node("LogService"):
 		LogService.info("visual_audit.finished", {"zip": zip_path, "write_error": error_string(err), "overall": summary["overall"],
 			"real_renderer": _real_renderer, "counts": summary["counts"]})
 	return {
 		"zip_path": zip_path, "write_error": err, "summary": summary, "clipboard": report.to_clipboard_summary(),
-		"download_copy": download, "real_renderer": _real_renderer,
+		"export_queued": export_queued, "real_renderer": _real_renderer,
 	}
 
 
