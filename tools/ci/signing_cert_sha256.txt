@@ -1,4 +1,4 @@
 # SHA-256 fingerprint of the persistent Android signing certificate (public information).
 # Replace the PENDING line with the 64 hex digits printed by `keytool -list -v` (colons optional).
 # While it says PENDING, every APK build fails on purpose: there is no fallback to a generated key.
-PENDING
+4d9d3b44535cc6b91dd136f70edfd343f37d39f67439874f5b6fe7752d0d3030
