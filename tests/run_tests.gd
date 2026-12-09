@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_dead_player_cannot_shoot()
 	_test_pause_and_app_lifecycle()
 	_test_pause_overlay()
+	await _test_pause_menu_touch()
 	_test_hud_is_decoupled_via_eventbus()
 	_test_fsm_declared_transitions()
 	_test_fsm_reentrancy()
@@ -42,6 +43,8 @@ func _run() -> void:
 	_test_audit_report()
 	await _test_weapon_feedback()
 	await _test_viewmodel_rig()
+	await _test_weapon_alignment()
+	await _test_crosshair_centering()
 	await _test_fov_settings()
 	_test_safe_area()
 	await _test_touch_look()
@@ -49,9 +52,6 @@ func _run() -> void:
 	await _test_quality_profiles()
 	await _test_combat_chain()
 	await _test_visual_audit_pipeline()
-	await _test_weapon_alignment()
-	await _test_crosshair_centering()
-	await _test_pause_menu_touch()
 	print("Tests: %d assertions, %d failures." % [_assertions, _failures])
 	get_tree().quit(1 if _failures > 0 else 0)
 
@@ -964,8 +964,8 @@ func _make_wall(distance: float) -> StaticBody3D:
 	shape.shape = box
 	wall.add_child(shape)
 	wall.collision_layer = 1 << 19  # the hitscan ray (all layers) sees it, the player's body (layer 1) is not pushed by it
+	wall.position = Vector3(0, 1.58, -(distance + 0.5))  # front face exactly `distance` from the camera; set before add_child
 	get_tree().root.add_child(wall)
-	wall.global_position = Vector3(0, 1.58, -(distance + 0.5))  # front face exactly `distance` from the camera
 	return wall
 
 
@@ -1130,11 +1130,12 @@ func _test_weapon_feedback() -> void:
 	box.size = Vector3(20, 10, 1)
 	shape.shape = box
 	wall.add_child(shape)
+	wall.position = Vector3(0, 1.5, -5.5)  # set BEFORE add_child: a body added at the origin overlaps the player's spawn and shoves it
 	get_tree().root.add_child(wall)
-	wall.global_position = Vector3(0, 1.5, -5.5)
 	var dummy := (load("res://scenes/enemies/training_dummy.tscn") as PackedScene).instantiate() as TrainingDummy
+	dummy.position = Vector3(0, 0, -3)
 	get_tree().root.add_child(dummy)
-	dummy.global_position = Vector3(0, 0, -3)
+	_expect(wall.global_position.is_equal_approx(Vector3(0, 1.5, -5.5)) and dummy.global_position.is_equal_approx(Vector3(0, 0, -3)), "fixtures parented to the root keep identical local and global positions")
 	dummy.set_physics_process(false)
 	var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
 	get_tree().root.add_child(player)
