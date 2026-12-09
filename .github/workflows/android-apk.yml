@@ -88,6 +88,16 @@ jobs:
       - name: Run deterministic tests before exporting
         run: tools/ci/run_tests.sh
 
+      - name: Test signing-identity checks
+        run: tools/ci/test_signing.sh
+
+      - name: Install persistent signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: tools/ci/install_signing_keystore.sh
+
       - name: Set build version
         shell: bash
         run: |
@@ -103,6 +113,9 @@ jobs:
         run: |
           mkdir -p build/android
           godot --headless --path . --export-debug "Android" build/android/FistPeron-debug.apk
+
+      - name: Verify APK signing identity
+        run: tools/ci/verify_apk_signature.sh build/android/FistPeron-debug.apk
 
       - name: Verify APK contents
         shell: bash
@@ -122,6 +135,10 @@ jobs:
           fi
           sha256sum "$apk"
           ls -l "$apk"
+
+      - name: Remove signing keystore
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/signing"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Permanent CI requirement: the APK must be signed by the pinned certificate (and only by it) using a modern scheme.
+# Usage: verify_apk_signature.sh <apk>   (APKSIGNER overrides the tool; PINNED_FINGERPRINT_FILE the pin)
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=tools/ci/signing_lib.sh
+source "$here/signing_lib.sh"
+
+apk="${1:?usage: verify_apk_signature.sh <apk>}"
+[ -s "$apk" ] || { echo "::error::APK $apk is missing or empty" >&2; exit 1; }
+
+apksigner="${APKSIGNER:-}"
+if [ -z "$apksigner" ]; then
+	apksigner="$(ls -1 "${ANDROID_HOME:-/nonexistent}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+fi
+[ -n "$apksigner" ] && [ -x "$apksigner" ] || { echo "::error::apksigner not found (set ANDROID_HOME or APKSIGNER)" >&2; exit 1; }
+
+pinned="$(read_pinned_fingerprint "${PINNED_FINGERPRINT_FILE:-$here/signing_cert_sha256.txt}")" || exit 1
+output="$("$apksigner" verify --verbose --print-certs "$apk" 2>&1)" || { echo "$output" >&2; echo "::error::apksigner could not verify the APK" >&2; exit 1; }
+apk_has_modern_signature "$output" || { echo "::error::APK is not verified by signature scheme v2/v3" >&2; exit 1; }
+actual="$(extract_apk_signer_sha256 "$output")" || exit 1
+if [ "$actual" != "$pinned" ]; then
+	echo "::error::APK signer $actual does not match the pinned fingerprint $pinned; an install-over update would be rejected" >&2
+	exit 1
+fi
+echo "APK signer SHA-256: $actual (matches the pinned identity)"
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+	{
+		echo "### APK signing identity"
+		echo "- signer SHA-256: \`$actual\` (pinned, matches)"
+		echo "- file: \`$(basename "$apk")\`, sha256 \`$(sha256sum "$apk" | cut -d' ' -f1)\`"
+	} >> "$GITHUB_STEP_SUMMARY"
+fi
