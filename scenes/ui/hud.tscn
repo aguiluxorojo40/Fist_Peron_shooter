@@ -1,6 +1,7 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 [ext_resource type="Script" path="res://scripts/ui/hud.gd" id="1_hud"]
 [ext_resource type="PackedScene" path="res://scenes/ui/mobile_controls.tscn" id="2_mobile"]
+[ext_resource type="Script" path="res://scripts/ui/crosshair.gd" id="3_crosshair"]
 [node name="HUD" type="CanvasLayer"]
 script = ExtResource("1_hud")
 [node name="MarginContainer" type="MarginContainer" parent="."]
@@ -24,22 +25,21 @@ text = "HEALTH  100 / 100"
 layout_mode = 2
 theme_override_font_sizes/font_size = 18
 text = "AMMO  24 / 120"
-[node name="Crosshair" type="Label" parent="."]
+[node name="Crosshair" type="Control" parent="."]
+layout_mode = 3
 anchors_preset = 8
 anchor_left = 0.5
 anchor_top = 0.5
 anchor_right = 0.5
 anchor_bottom = 0.5
 offset_left = -8.0
-offset_top = -14.0
+offset_top = -8.0
 offset_right = 8.0
-offset_bottom = 14.0
+offset_bottom = 8.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_font_sizes/font_size = 26
-text = "+"
-horizontal_alignment = 1
-vertical_alignment = 1
+mouse_filter = 2
+script = ExtResource("3_crosshair")
 
 [node name="MobileControls" parent="." instance=ExtResource("2_mobile")]
 layer = 1

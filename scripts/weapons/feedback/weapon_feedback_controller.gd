@@ -28,8 +28,13 @@ const SND_DRY := preload("res://assets/audio/dry.wav")
 const SND_RELOAD := preload("res://assets/audio/reload.wav")
 const SND_HIT := preload("res://assets/audio/hit.wav")
 
+## The tracer's near end is at most this fraction of the barrel opening's apparent width, so it leaves from inside it.
+const NEAR_END_APERTURE_FRACTION := 0.5
+
 var _muzzle: Node3D
-var _muzzle_world_override: Callable  # () -> Vector3 ; tracer origin when the muzzle lives in another world
+var _muzzle_world_override: Callable  # (depth: float) -> Vector3 ; tracer origin when the muzzle lives in another world
+var _muzzle_live_anchor: Callable  # (depth: float) -> Vector3 ; the same point, read each frame while the tracer lives
+var _muzzle_aperture: Callable  # (depth: float) -> float ; apparent width of the barrel opening at that depth (m)
 
 
 func _ready() -> void:
@@ -68,11 +73,15 @@ func attach(new_weapon: HitscanWeapon) -> void:
 
 ## `pivot` is the node that holds the visible weapon (recoil moves it); `muzzle_node` marks the barrel tip;
 ## `muzzle_flash` plays at the muzzle. `tracer_origin` returns the world position tracers start from.
-func bind_presentation(pivot: Node3D, muzzle_node: Node3D, muzzle_flash: MuzzleFlash, tracer_origin: Callable = Callable()) -> void:
+## `live_anchor` and `aperture_width` (both optional, same depth argument) keep the tracer's near end on the muzzle
+## while it lives and no wider than the barrel opening.
+func bind_presentation(pivot: Node3D, muzzle_node: Node3D, muzzle_flash: MuzzleFlash, tracer_origin: Callable = Callable(), live_anchor: Callable = Callable(), aperture_width: Callable = Callable()) -> void:
 	recoil.bind(pivot)
 	_muzzle = muzzle_node
 	flash = muzzle_flash
 	_muzzle_world_override = tracer_origin
+	_muzzle_live_anchor = live_anchor
+	_muzzle_aperture = aperture_width
 
 
 func _on_fired(result: Dictionary) -> void:
@@ -81,7 +90,14 @@ func _on_fired(result: Dictionary) -> void:
 	recoil.kick()
 	tracers.enabled = tracers_enabled
 	var start := _tracer_start(result)
-	tracers.emit_tracer(start, result["end"])
+	var anchor := Callable()
+	var width := INF
+	if _muzzle_live_anchor.is_valid():
+		var depth := tracer_start_depth((result["origin"] as Vector3).distance_to(result["end"] as Vector3))
+		anchor = _muzzle_live_anchor.bind(depth)
+		if _muzzle_aperture.is_valid():
+			width = _muzzle_aperture.call(depth) * NEAR_END_APERTURE_FRACTION
+	tracers.emit_tracer(start, result["end"], anchor, width)
 	if bool(result["hit"]):
 		impacts.spawn_at(result["position"], result["normal"])
 	sfx.play(SND_SHOT, -4.0, randf_range(0.96, 1.04))
@@ -100,9 +116,19 @@ func _on_reloaded(_loaded: int) -> void:
 	sfx.play(SND_RELOAD, -6.0)
 
 
+## Depth in front of the camera where a tracer may start: the preferred 0.7 m, but never at or beyond the hit, so a
+## wall right at the barrel gets a short forward tracer instead of one that starts behind it. Any depth along the same
+## screen ray keeps the tracer on the barrel's screen line.
+static func tracer_start_depth(hit_distance: float, preferred: float = 0.7, minimum: float = 0.06) -> float:
+	if not is_finite(hit_distance):
+		return preferred
+	return clampf(hit_distance * 0.5, minimum, preferred)
+
+
 func _tracer_start(result: Dictionary) -> Vector3:
 	if _muzzle_world_override.is_valid():
-		return _muzzle_world_override.call()
+		var hit_distance := (result["origin"] as Vector3).distance_to(result["end"] as Vector3)
+		return _muzzle_world_override.call(tracer_start_depth(hit_distance))
 	if is_instance_valid(_muzzle):
 		return _muzzle.global_position
 	return result["origin"]
