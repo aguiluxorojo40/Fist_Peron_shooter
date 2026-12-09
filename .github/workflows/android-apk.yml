@@ -33,6 +33,8 @@ concurrency:
 jobs:
   export:
     name: Export Android APK
+    # Secrets live in this environment, restricted to trusted branches (see docs/runbooks/android-signing.md).
+    environment: android-signing
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

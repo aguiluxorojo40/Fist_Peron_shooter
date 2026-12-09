@@ -46,7 +46,13 @@ Prueba de restauración (obligatoria una vez): descifra en un directorio vacío 
 
 ## 3. Secretos en GitHub (a mano, en la web del repositorio)
 
-Settings → Secrets and variables → Actions → New repository secret:
+Crea primero el **Environment** `android-signing` (Settings → Environments) con *Deployment branches* limitado a las ramas
+de confianza (p. ej. `main`, `develop`, `integration/**`, `ci/persistent-signing`) y, si quieres, revisores obligatorios.
+Guarda los secretos **en ese environment** (Environment secrets), no como secretos de repositorio: así un push o dispatch
+desde una rama no permitida no los recibe. Los workflows de PR (`ci.yml`) no usan secretos y `android-apk.yml` no tiene
+trigger `pull_request`; el único otro workflow no exporta APK. Nunca añadas `pull_request_target` ni `workflow_run` con acceso al keystore.
+
+Environment secrets:
 
 | Secreto | Valor |
 |---|---|
@@ -64,7 +70,8 @@ Mientras ponga `PENDING`, el build falla a propósito.
 ## 5. Qué comprueba CI en cada build
 
 1. `tools/ci/test_signing.sh`: pruebas offline de las comprobaciones.
-2. `install_signing_keystore.sh`: falla si falta algún secreto, si el base64 es inválido, si alias/contraseña no abren el
+2. Las 27 pruebas de `test_signing.sh` son **offline** y no validan una firma sobre una APK real; esa validación ocurre en el paso 3 de este listado, durante el primer build firmado.
+2b. `install_signing_keystore.sh`: falla si falta algún secreto, si el base64 es inválido, si alias/contraseña no abren el
    keystore, si la clave no abre con la contraseña del store, o si la huella no coincide con la anclada.
 3. `verify_apk_signature.sh` tras exportar: `apksigner verify` con esquema v2/v3, un único firmante y huella igual a la anclada.
 4. El keystore temporal se borra siempre (`if: always()`).

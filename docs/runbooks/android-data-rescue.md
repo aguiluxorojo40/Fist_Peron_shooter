@@ -1,7 +1,7 @@
 # Rescate de datos privados de la app desde el propio móvil (sin PC, sin root)
 
 **No desinstales la app ni borres sus datos** hasta haber verificado las copias (paso 6).
-Requisito: la APK instalada debe ser *debuggable* (las builds `--export-debug` lo son; se confirma en el paso 4).
+Requisito: la APK instalada debe ser *debuggable*; no está confirmado y se comprueba en el paso 3.
 
 ## 1. Instalar Termux y dependencias
 Instala Termux desde F-Droid (no desde Play Store). Luego:
@@ -24,7 +24,7 @@ adb devices                                 # debe salir "device"
 P=com.aguiluxorojo.fistperon
 adb shell run-as $P id && echo "run-as OK"
 ```
-Si falla con "not debuggable", usa la alternativa Shizuku (`rish`) o ADB desde PC (`adb shell run-as ...` idéntico).
+Si falla con "not debuggable" (o "package not debuggable"), **ni Shizuku ni ADB desde PC lo eluden**: `run-as` exige una app debuggable sea cual sea el cliente ADB. Sin root no hay vía de lectura del directorio privado; en ese caso la recuperación pasa por el exportador integrado en la app (que sí lee su propio almacenamiento) o por una APK debuggable con la misma firma, que hoy no existe. Para en este paso y avísame.
 
 ## 4. Inventario
 ```bash
