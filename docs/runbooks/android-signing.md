@@ -39,10 +39,17 @@ Guarda `fps-signing.keystore.gpg` (cifrado) en al menos 2 sitios distintos (p. e
 la frase del gpg + la contraseña del keystore en el gestor de contraseñas. Si se pierde la clave, **todas** las
 instalaciones futuras exigirán desinstalar de nuevo.
 
-Recuperación: `gpg -d fps-signing.keystore.gpg > fps-signing.keystore` y comprobar con `keytool -list -v` que la
-huella coincide con la anclada en `tools/ci/signing_cert_sha256.txt`.
-
-Prueba de restauración (obligatoria una vez): descifra en un directorio vacío y compara huellas.
+Prueba de restauración (obligatoria una vez), sin rutas fijas ni rastro: `tools/rescue/keystore_restore_check.sh`
+descifra en un directorio `mktemp -d` (bajo `$TMPDIR`, o `$PREFIX/tmp` en Termux; modo 700), compara la huella con la esperada y
+borra el temporal y `KS_PASS` al terminar, también ante errores o Ctrl-C:
+```bash
+read -rs -p "Contraseña keystore: " KS_PASS; echo; export KS_PASS
+~/rescate-tools/keystore_restore_check.sh ~/signing/fps-signing.keystore.gpg <HUELLA_ANOTADA> fps   # esperado: "OK: backup restaurable"
+unset KS_PASS
+```
+Credenciales: nunca como argumento de línea de comandos (quedan en `ps`/historial); el `.keystore` sin cifrar no sale de `~/signing`
+(el almacenamiento compartido lo leen otras apps con permiso); para el Secret copia `base64 -w0` directo al formulario web y después
+vacía el portapapeles (`termux-clipboard-set ""`) y revisa el historial del teclado/portapapeles de ColorOS.
 
 ## 3. Secretos en GitHub (a mano, en la web del repositorio)
 
@@ -70,7 +77,7 @@ Mientras ponga `PENDING`, el build falla a propósito.
 ## 5. Qué comprueba CI en cada build
 
 1. `tools/ci/test_signing.sh`: pruebas offline de las comprobaciones.
-2. Las 27 pruebas de `test_signing.sh` son **offline** y no validan una firma sobre una APK real; esa validación ocurre en el paso 3 de este listado, durante el primer build firmado.
+2. Las 27 pruebas de `test_signing.sh` son **offline** y no validan una firma sobre una APK real; esa validación ocurre en el paso 3 de este listado, durante el primer build firmado. Los guiones de `tools/rescue/` se prueban aparte (`tools/rescue/tests/run_all.sh`, Linux, simulado).
 2b. `install_signing_keystore.sh`: falla si falta algún secreto, si el base64 es inválido, si alias/contraseña no abren el
    keystore, si la clave no abre con la contraseña del store, o si la huella no coincide con la anclada.
 3. `verify_apk_signature.sh` tras exportar: `apksigner verify` con esquema v2/v3, un único firmante y huella igual a la anclada.
@@ -80,5 +87,12 @@ Variables de Godot 4.7.2 (verificadas en el binario): `GODOT_ANDROID_KEYSTORE_DE
 
 ## 6. Rotación o pérdida
 
-Cambiar de clave implica una última desinstalación (se pierden datos privadas). Rescata antes los datos con
-`docs/runbooks/android-data-rescue.md`.
+Perder o cambiar la clave hace que Android rechace las actualizaciones (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`); la única forma de instalar la
+nueva clave es desinstalar, y **desinstalar destruye los datos privados, no los recupera**. Rescátalos antes con
+`docs/runbooks/android-data-rescue.md` y no desinstales hasta que `PASS_INTEGRITY`, `PASS_RECOVERY` y `PASS_OFF_DEVICE` sean PASS.
+
+**Rotación de claves.** Android admite rotación (APK Signature Scheme v3, linaje). El CI fija **una sola** huella (`signing_cert_sha256.txt`) y rechaza
+cualquier otra: una rotación legítima exige cambiar esa huella a propósito y reconstruir el linaje con `apksigner rotate`; no es automática.
+`tools/rescue/compare_apk_signers.sh` compara los conjuntos de firmantes del APK instalado y del nuevo: *iguales* (0), *disjuntos* (1),
+*comparten alguno* (3, **indeterminado**: posible rotación, solo Android decide; `adb install -r` es no destructivo si falla) o ilegibles (2).
+Un rechazo de instalación no implica fallo de firma: clasifícalo con `tools/rescue/diagnose_install.sh`.
