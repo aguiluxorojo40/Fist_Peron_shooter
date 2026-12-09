@@ -48,8 +48,9 @@ Botón «Autoprueba Android» (`AndroidMediaStoreBackend.selftest`): comprueba r
 ## Campaña física A→B (preparada, no ejecutada)
 Requisitos: Secrets y huella reales configurados; builds A y B de commits distintos (el `versionName` incluye `.r<run>`),
 misma firma, `versionCode` creciente.
-1. Instalar APK A (primera vez desinstalando la actual **solo tras** verificar el rescate). Abrir DIAGNÓSTICOS → «Autoprueba Android» (anotar resultado).
+0. Antes de nada: rescate completo con `PASS_INTEGRITY`, `PASS_RECOVERY` y `PASS_OFF_DEVICE` (docs/runbooks/android-physical-protocol.md). Desinstalar **destruye** los datos privados; nunca los recupera.
+1. Instalar APK A (la primera vez exige desinstalar la actual, lo que borra sus datos privados: solo con el punto 0 cumplido y por decisión tuya). Abrir DIAGNÓSTICOS → «Autoprueba Android» (anotar resultado).
 2. «Crear auditoría A→B»: crea una auditoría privada de prueba y activa la pausa de este build (NO se exporta). Crear también una partida y cambiar ajustes de calidad.
-3. Cerrar la app. Instalar APK B **encima, sin desinstalar** (si Android lo rechaza: firma distinta → fallo de CI).
+3. Cerrar la app. Instalar APK B **encima, sin desinstalar** (si Android lo rechaza, clasifica el motivo con `tools/rescue/diagnose_install.sh`: solo `FIRMA` indica certificado distinto; `compare_apk_signers.sh` lo predice antes).
 4. Abrir B: el diario muestra 2 builds; la auditoría de A se recupera sola a `Download/FPS/visual_audit/VA00n.zip`; comprobar partida/ajustes intactos, SHA-256 en `index.json`, sin duplicados.
 5. Repetir: nuevo export, «Exportar todo» (sin duplicados), matar la app durante una exportación y reabrir (reanuda), compartir un ZIP desde el panel.
