@@ -59,7 +59,7 @@ func _ready() -> void:
 	if feedback != null:
 		if not feedback.is_node_ready():
 			await feedback.ready
-		feedback.bind_presentation(_model.recoil_pivot, _model.muzzle, _model.muzzle_flash, _world_muzzle_point)
+		feedback.bind_presentation(_model.recoil_pivot, _model.muzzle, _model.muzzle_flash, _world_muzzle_point, _live_muzzle_point, _muzzle_aperture_width)
 
 
 ## Muzzle position in the viewmodel's own space (the muzzle hangs below the recoil pivot).
@@ -144,6 +144,35 @@ func _world_muzzle_point(depth: float = TRACER_START_DEPTH) -> Vector3:
 	var screen := _camera.unproject_position(_model.muzzle.global_position)
 	var scale := Vector2(get_viewport().get_visible_rect().size) / Vector2(_viewport.size)
 	return world_camera.project_position(screen * scale, clampf(depth, TRACER_MIN_DEPTH, TRACER_START_DEPTH))
+
+
+## Same point as `_world_muzzle_point`, read while a tracer lives. The pose was already updated this frame (this node
+## runs before TracerSystem), so nothing is re-posed here.
+func _live_muzzle_point(depth: float) -> Vector3:
+	var world_camera := get_viewport().get_camera_3d()
+	if world_camera == null or _model.muzzle == null:
+		return Vector3.ZERO
+	var screen := _camera.unproject_position(_model.muzzle.global_position) * _to_screen_scale()
+	return world_camera.project_position(screen, clampf(depth, TRACER_MIN_DEPTH, TRACER_START_DEPTH))
+
+
+func _to_screen_scale() -> Vector2:
+	return Vector2(get_viewport().get_visible_rect().size) / Vector2(_viewport.size)
+
+
+## Apparent width (metres, measured at `depth` in front of the world camera) of the barrel opening as it is drawn.
+func _muzzle_aperture_width(depth: float) -> float:
+	var world_camera := get_viewport().get_camera_3d()
+	if world_camera == null or _model.muzzle == null:
+		return INF
+	var radius := _model.muzzle_aperture_radius * _model.global_basis.get_scale().x
+	var center := _model.muzzle.global_position
+	var side := _camera.global_basis.x * radius
+	var scale := _to_screen_scale()
+	var a := _camera.unproject_position(center - side) * scale
+	var b := _camera.unproject_position(center + side) * scale
+	var d := clampf(depth, TRACER_MIN_DEPTH, TRACER_START_DEPTH)
+	return world_camera.project_position(a, d).distance_to(world_camera.project_position(b, d))
 
 
 ## A shot starts its tracer from the muzzle as the recoil has just displaced it, not from where it was last frame.

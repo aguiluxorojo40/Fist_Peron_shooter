@@ -44,6 +44,7 @@ func _run() -> void:
 	await _test_weapon_feedback()
 	await _test_viewmodel_rig()
 	await _test_weapon_alignment()
+	await _test_tracer_continuity()
 	await _test_crosshair_centering()
 	await _test_fov_settings()
 	_test_safe_area()
@@ -1136,6 +1137,182 @@ func _test_weapon_convergence_math() -> void:
 		_expect(not bool(invalid["valid"]) and (invalid["basis"] as Basis).is_equal_approx(Basis.IDENTITY.scaled(Vector3.ONE * 0.7)), "an invalid convergence distance (%s) falls back to a straight scaled barrel" % str(bad))
 	_expect(not bool(WeaponPresentationController.solve_convergence(position, muzzle, 0.0, 25.0)["valid"]), "a non-positive model scale is rejected")
 	_expect(not bool(WeaponPresentationController.solve_convergence(Vector3(NAN, 0, 0), muzzle, 0.7, 25.0)["valid"]), "a non-finite model position is rejected")
+
+
+# --- DEF-01 residual: the tracer keeps leaving from the barrel opening while it lives ------------------------------
+
+## {start, end, width, direction_error_deg} of a pooled tracer, read back from its transform.
+func _tracer_segment(feedback: WeaponFeedbackController, index: int) -> Dictionary:
+	var tracer: MeshInstance3D = feedback.tracers._pool[index]
+	var basis := tracer.global_basis.orthonormalized()
+	var length := tracer.scale.z
+	var start: Vector3 = tracer.global_position + basis.z * (length * 0.5)
+	var end: Vector3 = tracer.global_position - basis.z * (length * 0.5)
+	return {"start": start, "end": end, "width": tracer.scale.x, "length": length, "visible": tracer.visible}
+
+
+## Center of the barrel opening: the front face of the MuzzleBrake mesh, read from an unbaked copy of the model scene
+## (the live model merges its parts at ready) and carried by the live recoil pivot.
+func _aperture_center_px(rig: WeaponPresentationController, to_screen: Vector2) -> Vector2:
+	var model := rig.get_view_model()
+	if not has_meta("brake_front_local"):
+		var copy := (load("res://scenes/weapons/models/pulse_rifle_model.tscn") as PackedScene).instantiate() as WeaponViewModel
+		copy.bake_on_ready = false
+		add_child(copy)
+		var brake := copy.recoil_pivot.get_node("MuzzleBrake") as MeshInstance3D
+		var half := (brake.mesh as CylinderMesh).height * 0.5
+		var a: Vector3 = copy.recoil_pivot.global_transform.affine_inverse() * (brake.global_transform * Vector3(0, half, 0))
+		var b: Vector3 = copy.recoil_pivot.global_transform.affine_inverse() * (brake.global_transform * Vector3(0, -half, 0))
+		set_meta("brake_front_local", a if a.z < b.z else b)  # the end with the smaller z is the opening
+		copy.free()
+	var front: Vector3 = model.recoil_pivot.global_transform * (get_meta("brake_front_local") as Vector3)
+	return rig.get_weapon_camera().unproject_position(front) * to_screen
+
+
+func _aperture_diameter_px(rig: WeaponPresentationController, to_screen: Vector2) -> float:
+	var model := rig.get_view_model()
+	var wcam := rig.get_weapon_camera()
+	var r := model.muzzle_aperture_radius * model.global_basis.get_scale().x
+	var side := wcam.global_basis.x * r
+	return (wcam.unproject_position(model.muzzle.global_position + side) - wcam.unproject_position(model.muzzle.global_position - side)).length() * to_screen.x
+
+
+func _test_tracer_continuity() -> void:
+	var window := get_window()
+	var saved_size := window.size
+	var saved_fov := GameSettings.vertical_fov
+	for res in [Vector2i(1280, 720), Vector2i(1600, 720), Vector2i(1024, 768), Vector2i(2400, 1080)]:
+		for vfov in [45.0, 90.0]:
+			window.size = res
+			GameSettings.vertical_fov = vfov
+			await get_tree().process_frame
+			var player := (load("res://scenes/player/player.tscn") as PackedScene).instantiate() as PlayerController
+			get_tree().root.add_child(player)
+			player.set_physics_process(false)
+			(player.get_node("StateMachine") as Node).set_physics_process(false)
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var rig := player.get_node("ViewModelRig") as WeaponPresentationController
+			var wcam := rig.get_weapon_camera()
+			var cam := player.get_node("Head/Camera3D") as Camera3D
+			var model := rig.get_view_model()
+			var weapon := player.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+			var feedback := weapon.get_node("Feedback") as WeaponFeedbackController
+			var visible_size := cam.get_viewport().get_visible_rect().size
+			var to_screen := visible_size / Vector2(rig.get_node("SubViewport").size)
+			# Reference resolution: 1600x720 logical. Other sizes scale the pixel tolerance with the logical height.
+			var px_scale := visible_size.y / 720.0
+			var tag := "%s fov %d" % [res, int(vfov)]
+			for mode in ["static", "moving"]:
+				for wall_distance: float in [1.0, 10.0, 40.0]:
+					var wall := _make_wall(wall_distance)
+					await get_tree().physics_frame
+					await get_tree().physics_frame
+					var guard := 0
+					while (feedback.recoil.get_offset().length() > 0.0005 or absf(feedback.recoil.get_pitch_degrees()) > 0.05) and guard < 600:
+						await get_tree().process_frame
+						guard += 1
+					await get_tree().process_frame
+					var shots: Array[Dictionary] = []
+					var collect := func(r: Dictionary) -> void: shots.append(r)
+					weapon.fired.connect(collect)
+					weapon._next_fire_time_usec = 0
+					weapon.fire()
+					weapon.fired.disconnect(collect)
+					var wtag := "%s %s wall %.1f m" % [tag, mode, wall_distance]
+					if shots.is_empty():
+						_expect(false, "the weapon fired at the wall (%s)" % wtag)
+						wall.free()
+						continue
+					var shot := shots[0]
+					var index := (feedback.tracers._cursor - 1 + feedback.tracers._pool.size()) % feedback.tracers._pool.size()
+					var frames_checked := 0
+					var worst_origin := 0.0
+					var worst_anchor := 0.0
+					var worst_flash := 0.0
+					var worst_end := 0.0
+					var worst_dir := 0.0
+					var width_ok := true
+					var straight_ok := true
+					var prev_dir := Vector3.ZERO
+					var worst_step := 0.0
+					var frame := 0
+					while frame < 60:
+						var seg := _tracer_segment(feedback, index)
+						if not bool(seg["visible"]):
+							break
+						frames_checked += 1
+						var start: Vector3 = seg["start"]
+						var end: Vector3 = seg["end"]
+						var live_px := wcam.unproject_position(model.muzzle.global_position) * to_screen
+						var start_px := cam.unproject_position(start)
+						worst_anchor = maxf(worst_anchor, start_px.distance_to(live_px) / px_scale)
+						worst_origin = maxf(worst_origin, start_px.distance_to(_aperture_center_px(rig, to_screen)) / px_scale)
+						worst_flash = maxf(worst_flash, start_px.distance_to(wcam.unproject_position(model.muzzle_flash.global_position) * to_screen) / px_scale)
+						worst_end = maxf(worst_end, end.distance_to(shot["end"]))
+						var dir := (end - start).normalized()
+						if prev_dir != Vector3.ZERO:
+							worst_step = maxf(worst_step, rad_to_deg(prev_dir.angle_to(dir)))
+						prev_dir = dir
+						var side := cam.global_basis.x * (float(seg["width"]) * 0.5)
+						var width_px := (cam.unproject_position(start + side) - cam.unproject_position(start - side)).length()
+						# the near end may not exceed the opening, scaled by the shrink as the tracer fades (<= 1)
+						width_ok = width_ok and width_px <= _aperture_diameter_px(rig, to_screen) * 1.001 + 0.01
+						straight_ok = straight_ok and absf(float(seg["length"]) - start.distance_to(end)) < 0.001
+						if mode == "moving":
+							(player.get_node("Head") as Node3D).rotate_y(deg_to_rad(2.0))
+							player.global_position += player.global_basis.x * 0.03
+						await get_tree().process_frame
+						frame += 1
+					_expect(frames_checked >= 1, "the tracer is visible in at least the shot frame (%s)" % wtag)
+					_expect(worst_anchor <= 0.5, "the tracer origin matches the re-projected muzzle within 0.5 px in every live frame (%s: %.3f px)" % [wtag, worst_anchor])
+					_expect(worst_origin <= 1.5, "the visible origin stays within 1.5 px of the barrel opening's center (%s: %.3f px)" % [wtag, worst_origin])
+					_expect(worst_flash <= 1.5, "flash and tracer start are continuous (%s: %.3f px)" % [wtag, worst_flash])
+					_expect(worst_end < 0.0001, "the impact end of the tracer never moves (%s)" % wtag)
+					_expect(width_ok, "the near end is contained in the apparent opening (%s)" % wtag)
+					_expect(straight_ok, "the tracer stays a straight segment (%s)" % wtag)
+					_expect(worst_step < (8.0 if mode == "moving" else 3.0), "no perceptible kink between frames (%s: %.2f deg)" % [wtag, worst_step])
+					_expect(bool(shot["hit"]) and absf(cam.global_position.distance_to(shot["position"]) - wall_distance) < 0.02 + (0.0 if mode == "static" else 10.0), "the original hit is unchanged by the visual anchoring (%s)" % wtag)
+					# ray and impact are decided at the shot: re-firing from the same pose gives the same result
+					_expect((shot["end"] as Vector3).is_equal_approx(shot["position"]), "the impact point equals the ray end (%s)" % wtag)
+					wall.free()
+					if mode == "moving":
+						(player.get_node("Head") as Node3D).rotation = Vector3.ZERO
+						player.global_position = Vector3.ZERO
+			# Sustained fire: every live tracer stays on the muzzle with its own fixed impact.
+			var wall2 := _make_wall(10.0)
+			await get_tree().physics_frame
+			await get_tree().physics_frame
+			var ends: Array[Vector3] = []
+			var indices: Array[int] = []
+			for n in 5:
+				weapon._next_fire_time_usec = 0
+				var got: Array[Dictionary] = []
+				var grab := func(r: Dictionary) -> void: got.append(r)
+				weapon.fired.connect(grab)
+				weapon.fire()
+				weapon.fired.disconnect(grab)
+				if not got.is_empty():
+					ends.append(got[0]["end"])
+					indices.append((feedback.tracers._cursor - 1 + feedback.tracers._pool.size()) % feedback.tracers._pool.size())
+				await get_tree().process_frame
+			var sustained_anchor := 0.0
+			var sustained_end := 0.0
+			var live := 0
+			for n in indices.size():
+				var seg := _tracer_segment(feedback, indices[n])
+				if bool(seg["visible"]):
+					live += 1
+					var live_px := wcam.unproject_position(model.muzzle.global_position) * to_screen
+					sustained_anchor = maxf(sustained_anchor, cam.unproject_position(seg["start"]).distance_to(live_px) / px_scale)
+					sustained_end = maxf(sustained_end, (seg["end"] as Vector3).distance_to(ends[n]))
+			_expect(indices.size() == 5, "five sustained shots were fired (%s)" % tag)
+			_expect(sustained_anchor <= 0.5 and sustained_end < 0.0001, "sustained fire: live tracers all leave the muzzle and keep their impact (%s: %.3f px)" % [tag, sustained_anchor])
+			wall2.free()
+			player.free()
+	window.size = saved_size
+	GameSettings.vertical_fov = saved_fov
+	await get_tree().process_frame
 
 
 func _test_crosshair_centering() -> void:

@@ -6,6 +6,8 @@ extends Node3D
 @export var recoil_pivot: Node3D
 @export var muzzle: Marker3D
 @export var muzzle_flash: MuzzleFlash
+## Radius (model units) of the barrel opening the tracer must leave from; matches the MuzzleBrake mesh.
+@export var muzzle_aperture_radius := 0.0185
 
 
 ## Merge the body parts into one mesh per material (6 draw calls instead of 24).

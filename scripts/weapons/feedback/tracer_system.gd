@@ -11,11 +11,15 @@ extends Node3D
 
 var _pool: Array[MeshInstance3D] = []
 var _life: PackedFloat32Array = PackedFloat32Array()
+var _ends: PackedVector3Array = PackedVector3Array()  # impact point per tracer: fixed at the shot, never re-aimed
+var _width_cap: PackedFloat32Array = PackedFloat32Array()
+var _anchors: Array[Callable] = []  # () -> Vector3: where the muzzle is now; only the near end follows it
 var _cursor := 0
 
 
 func _ready() -> void:
 	top_level = true
+	process_priority = 200  # after the weapon presentation (100) has posed the muzzle for this frame
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -31,25 +35,40 @@ func _ready() -> void:
 		add_child(tracer)
 		_pool.append(tracer)
 		_life.append(0.0)
+		_ends.append(Vector3.ZERO)
+		_width_cap.append(INF)
+		_anchors.append(Callable())
 	set_process(false)
 
 
 ## Draws a tracer from `from` to `to` (world space). Returns false when disabled or degenerate.
-func emit_tracer(from: Vector3, to: Vector3) -> bool:
+## The ballistic path is fixed by `to` (the impact). Optionally `anchor` (() -> Vector3) returns the muzzle's current
+## world point: during the tracer's life only its near end follows it, so the tracer keeps leaving the barrel while
+## the recoil moves it. `max_width` caps the near-end thickness (the barrel opening's apparent width at the start).
+func emit_tracer(from: Vector3, to: Vector3, anchor: Callable = Callable(), max_width: float = INF) -> bool:
 	if not enabled or _pool.is_empty():
 		return false
 	var length := from.distance_to(to)
 	if length < 0.05:
 		return false
-	var tracer := _pool[_cursor]
-	_life[_cursor] = lifetime
+	var index := _cursor
+	_life[index] = lifetime
+	_ends[index] = to
+	_anchors[index] = anchor
+	_width_cap[index] = max_width
 	_cursor = (_cursor + 1) % _pool.size()
-	var up := Vector3.UP if absf((to - from).normalized().y) < 0.99 else Vector3.RIGHT
-	tracer.global_transform = Transform3D(Basis.looking_at(to - from, up), (from + to) * 0.5)
-	tracer.scale = Vector3(thickness, thickness, length)
+	var tracer := _pool[index]
+	_place(tracer, from, to, minf(thickness, max_width))
 	tracer.visible = true
 	set_process(true)
 	return true
+
+
+func _place(tracer: MeshInstance3D, from: Vector3, to: Vector3, width: float) -> void:
+	var length := from.distance_to(to)
+	var up := Vector3.UP if absf((to - from).normalized().y) < 0.99 else Vector3.RIGHT
+	tracer.global_transform = Transform3D(Basis.looking_at(to - from, up), (from + to) * 0.5)
+	tracer.scale = Vector3(width, width, length)
 
 
 func active_count() -> int:
@@ -69,9 +88,17 @@ func _process(delta: float) -> void:
 		var tracer := _pool[i]
 		if _life[i] <= 0.0:
 			tracer.visible = false
-		else:
-			var k := _life[i] / lifetime
-			tracer.scale = Vector3(thickness * k, thickness * k, tracer.scale.z)
-			any = true
+			_anchors[i] = Callable()
+			continue
+		var k := _life[i] / lifetime
+		var width := minf(thickness, _width_cap[i]) * k
+		if _anchors[i].is_valid():
+			var from: Vector3 = _anchors[i].call()
+			if from.distance_to(_ends[i]) >= 0.05:
+				_place(tracer, from, _ends[i], width)
+				any = true
+				continue
+		tracer.scale = Vector3(width, width, tracer.scale.z)
+		any = true
 	if not any:
 		set_process(false)
