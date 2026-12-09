@@ -28,7 +28,7 @@ Si falla con "not debuggable" (o "package not debuggable"), **ni Shizuku ni ADB 
 
 ## 4. Inventario
 ```bash
-adb shell run-as $P find . -type f -printf '%s\t%TY-%Tm-%Td %TH:%TM\t%p\n' | sort -k3 | tee ~/storage/downloads/FPS/inventario.txt
+adb shell run-as $P find . -type f -exec ls -l {} + | tee ~/storage/downloads/FPS/inventario.txt
 ```
 Incluye `files/visual_audit/*.zip`, `files/logs/`, partidas, `settings.cfg`, informes.
 
