@@ -1027,9 +1027,9 @@ func _test_weapon_alignment() -> void:
 				var collect := func(r: Dictionary) -> void: shots.append(r)
 				weapon.fired.connect(collect)
 				weapon._next_fire_time_usec = 0
-				var live_muzzle_px := wcam.unproject_position(model.muzzle.global_position) * to_screen  # earlier shots leave recoil residue
 				weapon.fire()
 				weapon.fired.disconnect(collect)
+				var live_muzzle_px := wcam.unproject_position(model.muzzle.global_position) * to_screen  # the kicked muzzle the tracer leaves from
 				var wtag := "%s wall %.1f m" % [tag, wall_distance]
 				if shots.is_empty():
 					_expect(false, "the weapon fired at the wall (%s)" % wtag)
@@ -1054,14 +1054,39 @@ func _test_weapon_alignment() -> void:
 			# Recoil and flash survive the change: the pivot kicks, then settles back so the alignment is unchanged.
 			var wall := _make_wall(10.0)
 			await get_tree().physics_frame
+			var pre_settle := 0
+			while (feedback.recoil.get_offset().length() > 0.0005 or absf(feedback.recoil.get_pitch_degrees()) > 0.05) and pre_settle < 600:
+				await get_tree().process_frame  # the seven wall shots above left recoil residue
+				pre_settle += 1
+			await get_tree().process_frame
+			var rest_tip_cam := wcam.global_transform.affine_inverse() * model.muzzle.global_position
 			weapon._next_fire_time_usec = 0
 			weapon.fire()
+			await get_tree().process_frame
 			_expect(feedback.recoil.get_offset().z > 0.0 and feedback.recoil.get_pitch_degrees() > 0.0, "firing kicks the weapon back and up (%s)" % tag)
 			_expect(feedback.flash != null and feedback.flash.visible, "the muzzle flash plays (%s)" % tag)
 			var settle := 0
+			var worst_angle := 0.0
+			var worst_miss := 0.0
+			var worst_step := 0.0
+			var prev_axis_angle := NAN
+			var peak_back := wcam.global_transform.affine_inverse() * model.muzzle.global_position
+			var peak_shift := (peak_back - rest_tip_cam).length()
 			while (feedback.recoil.get_offset().length() > 0.0005 or absf(feedback.recoil.get_pitch_degrees()) > 0.05) and settle < 600:
 				await get_tree().process_frame
 				settle += 1
+				# the RENDERED barrel (its axis projected through the weapon camera) must stay on the muzzle -> crosshair line
+				var tip_px := wcam.unproject_position(model.muzzle.global_position) * to_screen
+				var axis_px := wcam.unproject_position(model.muzzle.global_position - model.muzzle.global_basis.z * 500.0) * to_screen - tip_px
+				worst_angle = maxf(worst_angle, _angle_between_lines(axis_px, center - tip_px))
+				worst_miss = maxf(worst_miss, _line_point_distance(tip_px, axis_px, center))
+				var axis_angle := rad_to_deg(axis_px.angle())
+				if not is_nan(prev_axis_angle):
+					worst_step = maxf(worst_step, absf(fposmod(axis_angle - prev_axis_angle + 180.0, 360.0) - 180.0))
+				prev_axis_angle = axis_angle
+			_expect(peak_shift > 0.02, "the recoil still moves the weapon visibly (%.3f m at the first frame) (%s)" % [peak_shift, tag])
+			_expect(worst_step < 3.0, "the barrel never jumps between frames while the weapon recovers (max %.2f deg) (%s)" % [worst_step, tag])
+			_expect(worst_angle < 1.0 and worst_miss < 3.0, "during recoil the visible barrel axis stays on the crosshair line (max %.2f deg, %.2f px) (%s)" % [worst_angle, worst_miss, tag])
 			_expect(settle < 600, "the recoil settles back to rest (%s)" % tag)
 			var settled_px := wcam.unproject_position(model.muzzle.global_position) * to_screen
 			_expect(settled_px.distance_to(muzzle_px) < 3.0, "after recoil the muzzle returns to its aligned rest position (%s)" % tag)
@@ -1074,7 +1099,25 @@ func _test_weapon_alignment() -> void:
 	await get_tree().process_frame
 
 
+func _test_aim_correction_math() -> void:
+	var tip := Vector3(0.05, -0.04, -0.9)
+	var axis := Vector3(0.0, 0.05, -1.0).normalized()  # e.g. a barrel pitched up by recoil
+	for distance: float in [2.0, 10.0, 25.0, 100.0]:
+		var q := WeaponPresentationController.aim_correction(tip, axis, distance, 1.0)
+		var fixed := (q * axis).normalized()
+		var to_target := (Vector3(0.0, 0.0, -distance) - tip).normalized()
+		_expect(fixed.angle_to(to_target) < 1e-5, "the aim correction points the barrel at the camera-axis target at %.0f m" % distance)
+	_expect(WeaponPresentationController.aim_correction(tip, axis, 25.0, 0.0) == Quaternion.IDENTITY, "aim lock strength 0 leaves the raw recoil pitch")
+	var half := WeaponPresentationController.aim_correction(tip, axis, 25.0, 0.5)
+	var full := WeaponPresentationController.aim_correction(tip, axis, 25.0, 1.0)
+	_expect(absf(half.get_angle() * 2.0 - full.get_angle()) < 0.002 * full.get_angle(), "aim lock strength blends the correction")
+	for bad: float in [0.0, -3.0, 0.2, INF, NAN]:
+		_expect(WeaponPresentationController.aim_correction(tip, axis, bad, 1.0) == Quaternion.IDENTITY, "an invalid distance (%s) gives no correction" % str(bad))
+	_expect(WeaponPresentationController.aim_correction(Vector3(NAN, 0, 0), axis, 25.0) == Quaternion.IDENTITY and WeaponPresentationController.aim_correction(tip, Vector3.ZERO, 25.0) == Quaternion.IDENTITY, "non-finite or zero inputs give no correction")
+
+
 func _test_weapon_convergence_math() -> void:
+	_test_aim_correction_math()
 	var muzzle := Vector3(0.0, 0.004, -0.515)
 	var position := Vector3(0.13, -0.085, -0.52)
 	for distance: float in [2.0, 10.0, 25.0, 100.0]:

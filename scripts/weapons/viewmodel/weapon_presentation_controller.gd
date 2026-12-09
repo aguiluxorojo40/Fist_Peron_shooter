@@ -20,6 +20,10 @@ const TRACER_MIN_DEPTH := 0.06            # just beyond the world camera near pl
 ## (2D); in 3D the barrel only crosses the camera axis at this distance, which is physically expected convergence.
 @export var convergence_distance := 25.0
 @export var max_render_width := 1280         # cap the weapon render target on high-res phones
+## 0..1. How strongly the barrel is kept pointing at the crosshair while the weapon recoils and bobs. Recoil and bob
+## move/tilt the model after the rest orientation was solved; without this the visible barrel leaves the muzzle ->
+## crosshair line (and the tracer) for most of a burst. 0 restores the raw recoil pitch.
+@export_range(0.0, 1.0) var aim_lock := 1.0
 @export var bob_amplitude := 0.006
 @export var bob_frequency := 1.7
 @export var weapon_feedback_path: NodePath
@@ -36,6 +40,7 @@ var _model_rest := Transform3D.IDENTITY
 
 func _ready() -> void:
 	add_to_group("weapon_presentation")
+	process_priority = 100  # after WeaponRecoil has moved the pivot this frame
 	_viewport.transparent_bg = true
 	_camera.fov = weapon_fov
 	_camera.near = weapon_near
@@ -92,6 +97,19 @@ static func solve_convergence(model_position: Vector3, muzzle_local: Vector3, mo
 	return result
 
 
+## Shortest-arc rotation taking the barrel `axis` (unit, weapon-camera space) to the direction from `tip` to the point
+## (0, 0, -distance) on the camera axis, blended by `strength` (0..1). Identity for invalid input or a target that is
+## not in front of the tip.
+static func aim_correction(tip: Vector3, axis: Vector3, distance: float, strength: float = 1.0) -> Quaternion:
+	if not (tip.is_finite() and axis.is_finite() and is_finite(distance) and is_finite(strength)) or axis.length() < 1e-6:
+		return Quaternion.IDENTITY
+	var to_target := Vector3(0.0, 0.0, -distance) - tip
+	if to_target.length() < 1e-6 or -to_target.z < MIN_CONVERGENCE_MARGIN_M:
+		return Quaternion.IDENTITY
+	var full := Quaternion(axis.normalized(), to_target.normalized())
+	return Quaternion.IDENTITY.slerp(full, clampf(strength, 0.0, 1.0))
+
+
 func set_max_render_width(width: int) -> void:
 	max_render_width = maxi(width, 320)
 	if is_inside_tree() and _viewport != null:
@@ -122,9 +140,18 @@ func _world_muzzle_point(depth: float = TRACER_START_DEPTH) -> Vector3:
 	var world_camera := get_viewport().get_camera_3d()
 	if world_camera == null or _model.muzzle == null:
 		return Vector3.ZERO
+	_refresh_pose_for_shot()
 	var screen := _camera.unproject_position(_model.muzzle.global_position)
 	var scale := Vector2(get_viewport().get_visible_rect().size) / Vector2(_viewport.size)
 	return world_camera.project_position(screen * scale, clampf(depth, TRACER_MIN_DEPTH, TRACER_START_DEPTH))
+
+
+## A shot starts its tracer from the muzzle as the recoil has just displaced it, not from where it was last frame.
+func _refresh_pose_for_shot() -> void:
+	var feedback := get_node_or_null(weapon_feedback_path) as WeaponFeedbackController
+	if feedback != null and feedback.recoil != null:
+		feedback.recoil.apply_pose()
+	_update_pose()
 
 
 func _process(delta: float) -> void:
@@ -134,6 +161,30 @@ func _process(delta: float) -> void:
 	var grounded := _player.is_on_floor()
 	var strength := clampf(speed / maxf(_player.walk_speed, 0.1), 0.0, 1.4) if grounded else 0.0
 	_bob_phase += delta * bob_frequency * TAU * (0.4 + strength)
+	_update_pose()
+
+
+## Applies walk bob, jump sway and the aim lock for the current state (no time advance).
+func _update_pose() -> void:
+	if not is_instance_valid(_player):
+		return
+	var speed := Vector2(_player.velocity.x, _player.velocity.z).length()
+	var grounded := _player.is_on_floor()
+	var strength := clampf(speed / maxf(_player.walk_speed, 0.1), 0.0, 1.4) if grounded else 0.0
 	var bob := Vector3(sin(_bob_phase) * bob_amplitude, absf(cos(_bob_phase)) * bob_amplitude * 0.8, 0.0) * strength
 	var air := Vector3(0.0, -0.012 * clampf(_player.velocity.y / maxf(_player.jump_velocity, 0.1), -1.0, 1.0), 0.0)
 	_model.transform = Transform3D(_model_rest.basis, _model_rest.origin + bob + air)  # basis keeps the scale
+	_apply_aim_lock()
+
+
+## Rotates the whole viewmodel about the muzzle tip so the barrel axis passes through the camera axis at the
+## convergence distance, whatever recoil, bob or reload did to the pivot this frame.
+func _apply_aim_lock() -> void:
+	if aim_lock <= 0.0 or _model.muzzle == null:
+		return
+	var tip := _model.muzzle.global_position
+	var correction := aim_correction(tip, -_model.muzzle.global_basis.z, convergence_distance, aim_lock)
+	if correction == Quaternion.IDENTITY:
+		return
+	var rotation := Basis(correction)
+	_model.transform = Transform3D(rotation * _model.transform.basis, tip + rotation * (_model.transform.origin - tip))

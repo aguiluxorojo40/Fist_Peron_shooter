@@ -62,10 +62,19 @@ func _process(delta: float) -> void:
 	_offset += _velocity * dt
 	_pitch_velocity += (-stiffness * _pitch - damping * _pitch_velocity) * dt
 	_pitch += _pitch_velocity * dt
+	if _reload_time > 0.0:
+		_reload_time = maxf(_reload_time - dt, 0.0)
+	apply_pose()
+
+
+## Writes the current spring state to the pivot without advancing time, so a shot can read the muzzle where the
+## recoil has just put it (the tracer must leave the barrel the player will see on the next frame).
+func apply_pose() -> void:
+	if not is_instance_valid(target):
+		return
 	var dip := Vector3.ZERO
 	var roll := 0.0
 	if _reload_time > 0.0:
-		_reload_time = maxf(_reload_time - dt, 0.0)
 		var phase := sin(PI * (1.0 - _reload_time / _reload_duration))
 		dip = Vector3(0.0, -reload_dip * phase, 0.0)
 		roll = deg_to_rad(reload_roll_degrees) * phase
