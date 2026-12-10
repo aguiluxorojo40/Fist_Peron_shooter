@@ -48,6 +48,88 @@ expect_fail "different signer rejected" env APKSIGNER="$tmp/fake_other" PINNED_F
 expect_fail "unverifiable apk rejected" env APKSIGNER="$tmp/fake_bad" PINNED_FINGERPRINT_FILE="$tmp/pin.txt" "$here/verify_apk_signature.sh" "$tmp/a.apk"
 expect_fail "placeholder pin fails build" env APKSIGNER="$tmp/fake_ok" PINNED_FINGERPRINT_FILE="$tmp/pending.txt" "$here/verify_apk_signature.sh" "$tmp/a.apk"
 
+# --- Signer extraction regression suite (formats of apksigner, rotation, stamps, malformed output) ---
+Dl="$(printf '%s' "$Aflat" | tr 'A-F' 'a-f')"
+Bl="00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+V123="Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true"
+# out_with <N|-> <signer lines...>: "-" omits the Number of signers line.
+out_with() { local n="$1"; shift; { printf '%s\n' "Verifies" "$V123"; [ "$n" = "-" ] || printf 'Number of signers: %s\n' "$n"; printf '%s\n' "$@"; }; }
+accepts() { local n="$1"; shift; [ "$(extract_apk_signer_sha256 "$(out_with "$@")" 2>/dev/null)" = "$Aflat" ] && ok || bad "$n"; }
+rejects() { local n="$1"; shift; if extract_apk_signer_sha256 "$(out_with "$@")" >/dev/null 2>&1; then bad "$n"; else ok; fi; }
+
+accepts "numbered format" 1 "Signer #1 certificate SHA-256 digest: $Dl"
+accepts "sdk range format" 1 "Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: $Dl"
+accepts "numbered + sdk range format" 1 "Signer #1 (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: $Dl"
+accepts "rotation descriptor, same certificate" 1 "Signer (minSdkVersion=24, maxSdkVersion=32, rotationMinSdkVersion=28, lineage-from-signer-index=0) certificate SHA-256 digest: $Dl"
+accepts "repeated representation of one identity" 1 "Signer #1 certificate SHA-256 digest: $Dl" "Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: $Dl"
+accepts "same numbered line repeated" 1 "Signer #1 certificate SHA-256 digest: $Dl" "Signer #1 certificate SHA-256 digest: $Dl"
+accepts "upper-case digest and CRLF" 1 "Signer #1 certificate SHA-256 digest: $Aflat"$'\r'
+accepts "other certificate fields ignored" 1 "Signer #1 certificate DN: CN=x" "Signer #1 certificate SHA-256 digest: $Dl" "Signer #1 certificate SHA-1 digest: 00"
+accepts "source stamp does not count as signer" 1 "Signer #1 certificate SHA-256 digest: $Dl" "Source Stamp Signer certificate SHA-256 digest: $Bl"
+rejects "only a source stamp, no apk signer" 1 "Source Stamp Signer certificate SHA-256 digest: $Dl"
+rejects "two independent signers, same fingerprint" 2 "Signer #1 certificate SHA-256 digest: $Dl" "Signer #2 certificate SHA-256 digest: $Dl"
+rejects "second signer entry while declared 1" 1 "Signer #1 certificate SHA-256 digest: $Dl" "Signer #2 certificate SHA-256 digest: $Dl"
+rejects "two different signers" 2 "Signer #1 certificate SHA-256 digest: $Dl" "Signer #2 certificate SHA-256 digest: $Bl"
+rejects "two different certificates under one signer" 1 "Signer #1 certificate SHA-256 digest: $Dl" "Signer #1 certificate SHA-256 digest: $Bl"
+rejects "rotation to another certificate" 1 "Signer (minSdkVersion=24, maxSdkVersion=32) certificate SHA-256 digest: $Bl" "Signer (minSdkVersion=33, rotationMinSdkVersion=33) certificate SHA-256 digest: $Dl"
+rejects "counter says 2, one signer listed" 2 "Signer #1 certificate SHA-256 digest: $Dl"
+rejects "counter says 0" 0 "Signer #1 certificate SHA-256 digest: $Dl"
+rejects "counter missing" - "Signer #1 certificate SHA-256 digest: $Dl"
+rejects "counter not numeric" x "Signer #1 certificate SHA-256 digest: $Dl"
+rejects "counter declared twice" 1 "Number of signers: 1" "Signer #1 certificate SHA-256 digest: $Dl"
+rejects "digest too short" 1 "Signer #1 certificate SHA-256 digest: ${Dl:0:63}"
+rejects "digest not hex" 1 "Signer #1 certificate SHA-256 digest: ${Dl:0:63}Z"
+rejects "digest empty" 1 "Signer #1 certificate SHA-256 digest: "
+rejects "digest too long" 1 "Signer #1 certificate SHA-256 digest: ${Dl}00"
+rejects "unknown format" 1 "Firmante 1 SHA-256: $Dl"
+rejects "signer line without number or range" 1 "Signer certificate SHA-256 digest: $Dl"
+rejects "garbage sdk range descriptor" 1 "Signer (weird) certificate SHA-256 digest: $Dl"
+rejects "signer index zero" 1 "Signer #0 certificate SHA-256 digest: $Dl"
+rejects "no signer lines" 1
+expect_fail "empty output" extract_apk_signer_sha256 ""
+
+# End to end through verify_apk_signature.sh with a fake apksigner (also checks path/version diagnostics).
+mkfake() { # <name> <exit code> <output lines...>
+	local f="$tmp/$1" code="$2"; shift 2
+	{ printf '#!/usr/bin/env bash\n[ "${1:-}" = "--version" ] && { echo "9.9.9-fake"; exit 0; }\ncat <<"E"\n'; printf '%s\n' "$@"; printf 'E\nexit %s\n' "$code"; } > "$f"; chmod +x "$f"
+}
+e2e_ok() { env APKSIGNER="$tmp/$2" PINNED_FINGERPRINT_FILE="$tmp/pin.txt" "$here/verify_apk_signature.sh" "$tmp/a.apk"; }
+mkfake f_num 0 "$(out_with 1 "Signer #1 certificate SHA-256 digest: $Dl")"
+mkfake f_rng 0 "$(out_with 1 "Signer (minSdkVersion=24, maxSdkVersion=2147483647) certificate SHA-256 digest: $Dl")"
+mkfake f_rep 0 "$(out_with 1 "Signer #1 certificate SHA-256 digest: $Dl" "Signer (minSdkVersion=24) certificate SHA-256 digest: $Dl")"
+mkfake f_stamp 0 "$(out_with 1 "Signer #1 certificate SHA-256 digest: $Dl" "Source Stamp Signer certificate SHA-256 digest: $Bl")"
+mkfake f_two_same 0 "$(out_with 2 "Signer #1 certificate SHA-256 digest: $Dl" "Signer #2 certificate SHA-256 digest: $Dl")"
+mkfake f_two_diff 0 "$(out_with 2 "Signer #1 certificate SHA-256 digest: $Dl" "Signer #2 certificate SHA-256 digest: $Bl")"
+mkfake f_wrongfp 0 "$(out_with 1 "Signer (minSdkVersion=24) certificate SHA-256 digest: $Bl")"
+mkfake f_malformed 0 "$(out_with 1 "Signer #1 certificate SHA-256 digest: ${Dl:0:60}")"
+mkfake f_unknown 0 "$(out_with 1 "Firmante 1 SHA-256: $Dl")"
+mkfake f_none 0 "$(out_with 1)"
+mkfake f_v1only 0 "Verifies
+Verified using v1 scheme (JAR signing): true
+Verified using v2 scheme (APK Signature Scheme v2): false
+Verified using v3 scheme (APK Signature Scheme v3): false
+Number of signers: 1
+Signer #1 certificate SHA-256 digest: $Dl"
+mkfake f_cryptofail 1 "DOES NOT VERIFY
+ERROR: JAR_SIG_NO_SIGNATURES" "$(out_with 1 "Signer #1 certificate SHA-256 digest: $Dl")"
+expect_ok "e2e numbered" e2e_ok x f_num
+expect_ok "e2e sdk range" e2e_ok x f_rng
+expect_ok "e2e repeated representations" e2e_ok x f_rep
+expect_ok "e2e source stamp ignored" e2e_ok x f_stamp
+expect_fail "e2e two independent signers, same fingerprint" e2e_ok x f_two_same
+expect_fail "e2e two different signers" e2e_ok x f_two_diff
+expect_fail "e2e wrong fingerprint" e2e_ok x f_wrongfp
+expect_fail "e2e malformed fingerprint" e2e_ok x f_malformed
+expect_fail "e2e unknown format" e2e_ok x f_unknown
+expect_fail "e2e no signers" e2e_ok x f_none
+expect_fail "e2e v1-only signature" e2e_ok x f_v1only
+expect_fail "e2e cryptographic failure" e2e_ok x f_cryptofail
+diag="$(e2e_ok x f_unknown 2>&1 || true)"
+case "$diag" in *"apksigner path: $tmp/f_unknown"*"apksigner version: 9.9.9-fake"*"Firmante 1 SHA-256"*) ok ;; *) bad "failure prints path, version and output" ;; esac
+printf '%s' "$diag" | grep -q -i -E "password|secret" && bad "diagnostics leak nothing sensitive" || ok
+
 # install_signing_keystore.sh: missing secrets / wrong pin / key!=store password / happy path
 if command -v keytool >/dev/null 2>&1; then
 	pw="throwaway-test-pw"
