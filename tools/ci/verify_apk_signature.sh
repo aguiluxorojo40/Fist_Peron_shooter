@@ -9,15 +9,16 @@ source "$here/signing_lib.sh"
 apk="${1:?usage: verify_apk_signature.sh <apk>}"
 [ -s "$apk" ] || { echo "::error::APK $apk is missing or empty" >&2; exit 1; }
 
+# APKSIGNER is an explicit override (tests). Otherwise exactly build-tools $REQUIRED_BUILD_TOOLS_VERSION is used.
 apksigner="${APKSIGNER:-}"
 if [ -z "$apksigner" ]; then
-	apksigner="$(ls -1 "${ANDROID_HOME:-/nonexistent}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+	apksigner="$(resolve_apksigner "${ANDROID_HOME:-}")" || exit 1
 fi
-[ -n "$apksigner" ] && [ -x "$apksigner" ] || { echo "::error::apksigner not found (set ANDROID_HOME or APKSIGNER)" >&2; exit 1; }
+[ -n "$apksigner" ] && [ -x "$apksigner" ] || { echo "::error::apksigner not found or not executable: '$apksigner'" >&2; exit 1; }
 
 pinned="$(read_pinned_fingerprint "${PINNED_FINGERPRINT_FILE:-$here/signing_cert_sha256.txt}")" || exit 1
 apksigner_version="$("$apksigner" --version 2>&1 | head -n 1 || true)"
-echo "apksigner: $apksigner (version: ${apksigner_version:-unknown}; build-tools installed: $(ls -1 "$(dirname "$(dirname "$apksigner")")" 2>/dev/null | tr '\n' ' '))"
+echo "apksigner: $apksigner (required build-tools: $REQUIRED_BUILD_TOOLS_VERSION; tool version: ${apksigner_version:-unknown})"
 # Public diagnostics only (certificate data from apksigner); never credentials.
 diagnose() {
 	{
@@ -29,6 +30,7 @@ diagnose() {
 	} >&2
 }
 output="$("$apksigner" verify --verbose --print-certs "$apk" 2>&1)" || { diagnose; echo "::error::apksigner could not verify the APK" >&2; exit 1; }
+apk_uses_unauthorised_scheme "$output" && { diagnose; echo "::error::APK reports v3.1/v3.2 signing (rotation-capable); not authorised" >&2; exit 1; }
 apk_has_modern_signature "$output" || { diagnose; echo "::error::APK is not verified by signature scheme v2/v3" >&2; exit 1; }
 actual="$(extract_apk_signer_sha256 "$output")" || { diagnose; exit 1; }
 if [ "$actual" != "$pinned" ]; then
