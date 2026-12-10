@@ -103,7 +103,7 @@ jobs:
             echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=$pw"
           } >> "$GITHUB_ENV"
           keytool -list -v -keystore "$dir/throwaway.keystore" -storepass "$pw" -alias check \
-            | sed -n 's/^ *SHA256: *//p' | tr -d ':' | tr 'A-F' 'a-f' | head -1 > "$dir/cert.sha256"
+            | sed -n 's/^ *SHA256: *//p' | tr -d ':' | tr 'A-F' 'a-f' | sed -n 1p > "$dir/cert.sha256"
           test -s "$dir/cert.sha256"
 
       - name: Export debug APK through Gradle
