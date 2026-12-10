@@ -21,27 +21,51 @@ Rama `feat/diagnostic-export` (apilada sobre `ci/persistent-signing`). Sin ADB, 
 Nada que instalar: es un autoload (`DiagnosticExport`). En escritorio queda inerte (los tests crean sus propias instancias).
 En Android se activa solo. Ubicación: Archivos → Descargas → FPS.
 
+## Backend nativo Android (plugin v2 `FpsExport`)
+Sustituye al intento anterior con `JavaClassWrapper` (descartado: `query` con tipos incompatibles, `delete(uri, null, null)`,
+lectura por `/proc/self/fd`, `update` sin comprobar el resultado). Código en `android_plugin/` (Java, AGP 8.6.1 como la
+plantilla de Godot 4.7.2); GDScript solo intercambia `String`/`int`/`bool` y recibe JSON, sin tipos Java.
+
+- `core/ExportEngine` (Java puro, probado en JVM): insertar fila `IS_PENDING=1` → copiar por flujos con SHA-256 → releer la fila
+  y comparar hash+tamaño → quitar `IS_PENDING` **comprobando que se actualizó exactamente una fila** → volver a consultar y
+  exigir fila no pendiente con el tamaño esperado. Cualquier fallo borra la fila pendiente propia. Nunca devuelve `ok` sin
+  esa verificación. Errores explícitos: `no_space`, `collision`, `verify_failed`, `publish_failed`, `cancelled`,
+  `source_unreadable`, `source_changed`, `permission`, `io`, `unsupported_api` (Android < 10).
+- `MediaStoreDownloads`: `ContentResolver` + `MediaStore.Downloads`; consultas con `Bundle` y filas pendientes incluidas.
+- Entradas pendientes dejadas por la APK B: se borran antes de publicar (si no, MediaStore renombraría a `VA001 (1).zip`) y
+  `cleanup_pending()` las elimina de `Download/FPS/**`.
+- Índice público: se reemplaza en el sitio con relectura; **nunca se borra antes de escribir** el nuevo.
+- Compartir (`ACTION_SEND` + `ClipData` + permiso de lectura temporal) y «Abrir ubicación» son nativos.
+- Empaquetado: la exportación pasa a **Gradle** (`gradle_build/use_gradle_build=true`). `tools/ci/build_android_plugin.sh`
+  compila los AAR (y ejecuta las pruebas JVM), `tools/ci/install_android_build_template.sh` instala la plantilla Gradle de
+  Godot, `addons/fps_export/` (solo editor) registra el AAR y `tools/ci/verify_apk_plugin.sh` exige que el APK lo contenga.
+  La firma persistente no cambia: Godot pasa el keystore fijado a Gradle y `verify_apk_signature.sh` sigue comparando la
+  huella con la anclada (si Gradle no firmara con él, el flujo falla cerrado).
+
+### Migración del diario (APK B → C)
+`BACKEND_GEN=2`. Un diario sin esa marca se **reverifica una vez** contra el árbol público real: toda entrada «exportada»
+cuya copia no exista, siga pendiente o tenga otro SHA-256 vuelve a «pendiente» (mismo identificador) y se republica desde el
+original privado; los contadores de intentos se reinician. Un error de almacenamiento no es un veredicto: no degrada nada y
+la migración se reintenta en la siguiente ejecución. La interfaz ya mostraba como fallo cualquier «exportado» sin
+`dest_sha == sha`; el índice público solo lista entradas verificadas.
+
 ## Pruebas
-`tools/ci/run_tests.sh` → 1952 aserciones (1805 previas + 147 del exportador y su interfaz), 0 fallos. Cubren numeración, recuperación
-histórica, duplicados, persistencia, diario corrupto/perdido, interrupción, falta de espacio, cancelación, integridad
-(SHA), colisiones tras reinstalación, importación manual, concurrencia (hilos), gating de gameplay, pausa A→B y panel.
+- `tools/ci/run_tests.sh` → 2067 aserciones (1952 previas + 115 del puente nativo y de las correcciones del servicio), 0 fallos.
+  Cubren numeración, recuperación histórica, duplicados, persistencia, diario corrupto/perdido, interrupción, falta de espacio,
+  cancelación, integridad (SHA), colisiones tras reinstalación, importación manual, concurrencia, gating de gameplay, pausa A→B,
+  panel y tarjeta de pausa, y (`tests/native_backend_tests.gd`) el puente con un plugin simulado, respuestas vacías o mal
+  formadas, índices públicos vacíos/corruptos, directorios inexistentes y la migración del diario.
+- JVM (`android_plugin/fps_export/src/test`): 26 pruebas del algoritmo con un MediaStore simulado (update que no afecta filas,
+  fila que sigue pendiente, relectura corrupta, disco lleno, pendientes huérfanos, colisión/renombrado, cancelación, índice).
+- Instrumentadas (`src/androidTest`, workflow `android-plugin.yml`, emulador API 29 y 34): MediaStore real.
 
-**Limitación clave:** todo esto usa `FilesystemExportBackend`. **La integración Android (MediaStore vía JavaClassWrapper)
-NO está validada**: ningún test Linux puede ejercitarla. No se declara validada hasta ejecutar la autoprueba en el OPPO.
-
-## JavaClassWrapper vs plugin nativo (decisión por evidencia)
-Botón «Autoprueba Android» (`AndroidMediaStoreBackend.selftest`): comprueba runtime, insertar+escribir 300 KB con
-`IS_PENDING`, SHA-256 de lectura, listado, detección de colisión y borrado propio. Criterio:
-- Las 6 comprobaciones OK en el dispositivo → se mantiene JavaClassWrapper.
-- Cualquier FAIL (constructores `new`, sobrecargas, `/proc/self/fd`, `startActivity`) → se implementa plugin Gradle nativo
-  (cambia `export_presets.cfg` y CI; requiere autorización aparte). El resultado queda en `runtime.log` (`diagnostic_export.selftest`).
+**Limitación:** la validación en el OPPO sigue siendo manual (autoprueba, exportación automática, abrir ubicación, compartir).
 
 ## Limitaciones conocidas
 - MediaStore solo muestra a la app los ficheros que ella creó: tras reinstalar no ve `Download/FPS/` previo. Se evita pisar
   nombres detectando la colisión al insertar (MediaStore renombra a `VA001 (1)`) y subiendo el número; no se puede
   deduplicar contra ficheros invisibles (de ahí el import SAF).
 - `FileAccess` sobre URIs `content://` del selector SAF no está verificado en Godot 4.7.2/Android.
-- La auto-lectura de `/proc/self/fd/<n>` en MediaStore (FUSE) es una hipótesis a confirmar con la autoprueba.
 - Si el APK instalado no es el mismo firmante, el servicio no puede leer los datos antiguos (la actualización es imposible): ver `docs/runbooks/`.
 - `runtime.log` vivo se omite del escaneo automático (crece); se exporta como copia desde el panel.
 

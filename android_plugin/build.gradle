@@ -1,0 +1,5 @@
+// Plugin Android v2 de Godot para la exportación pública de diagnósticos (Download/FPS).
+// AGP alineado con la plantilla de Godot 4.7.2 (platform/android/java/app/config.gradle).
+plugins {
+    id 'com.android.library' version '8.6.1' apply false
+}

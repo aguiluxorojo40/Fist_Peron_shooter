@@ -29,6 +29,10 @@ window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 [input_devices]
 pointing/emulate_mouse_from_touch=false
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/fps_export/plugin.cfg")
+
 [input]
 move_forward={
 "deadzone": 0.2,

@@ -223,7 +223,10 @@ func _on_selftest_done(r: Dictionary) -> void:
 	var lines: Array[String] = []
 	var all_ok := true
 	for k in r:
-		all_ok = all_ok and bool(r[k]["ok"])
-		lines.append("%s %s %s" % ["OK  " if bool(r[k]["ok"]) else "FAIL", k, String(r[k]["detail"]).left(120)])
+		var step = r[k]
+		var step_ok: bool = step is Dictionary and bool(step.get("ok", false))
+		var detail: String = String(step.get("detail", "")) if step is Dictionary else "resultado inválido"
+		all_ok = all_ok and step_ok
+		lines.append("%s %s %s" % ["OK  " if step_ok else "FAIL", k, detail.left(120)])
 	_result.text = "Autoprueba %s\n%s" % ["SUPERADA" if all_ok else "CON FALLOS", "\n".join(lines)]
 	LogService.info("diagnostic_export.selftest", {"all_ok": all_ok, "results": r})

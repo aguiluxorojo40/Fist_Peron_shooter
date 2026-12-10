@@ -35,7 +35,7 @@ func _path(dir: String, name: String) -> String:
 
 func list_public(dir: String) -> Array:
 	var out: Array = []
-	if hide_listing:
+	if hide_listing or not DirAccess.dir_exists_absolute(root.path_join(dir)):
 		return out
 	for n in DirAccess.get_files_at(root.path_join(dir)):
 		if n.ends_with(".part"):
@@ -129,6 +129,8 @@ func cleanup_pending() -> int:
 	var removed := 0
 	for kind in DiagnosticCatalog.kind_ids():
 		var dir := DiagnosticCatalog.rel_dir(kind)
+		if not DirAccess.dir_exists_absolute(root.path_join(dir)):
+			continue
 		for n in DirAccess.get_files_at(root.path_join(dir)):
 			if n.ends_with(".part"):
 				DirAccess.remove_absolute(_path(dir, n))

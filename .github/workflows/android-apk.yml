@@ -18,6 +18,7 @@ on:
       - "scripts/**"
       - "assets/**"
       - "addons/**"
+      - "android_plugin/**"
       - ".github/actions/setup-godot/**"
       - "tests/**"
       - "tools/**"
@@ -58,9 +59,14 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
+          # 35.0.0: apksigner/aapt2 used by the verification steps (pinned on purpose, see verify_apk_signature.sh).
+          # 36 / 36.1.0 / NDK 29: what the Godot 4.7.2 Gradle template compiles against (platform/android/java/app/config.gradle).
           sdkmanager --install \
             "platforms;android-35" \
-            "build-tools;35.0.0"
+            "build-tools;35.0.0" \
+            "platforms;android-36" \
+            "build-tools;36.1.0" \
+            "ndk;29.0.14206865"
 
       - name: Configure Android SDK paths for Godot
         shell: bash
@@ -93,6 +99,12 @@ jobs:
       - name: Test signing-identity checks
         run: tools/ci/test_signing.sh
 
+      - name: Build native export plugin (JVM unit tests + AAR)
+        run: tools/ci/build_android_plugin.sh
+
+      - name: Install Android Gradle build template
+        run: tools/ci/install_android_build_template.sh
+
       - name: Install persistent signing keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -118,6 +130,9 @@ jobs:
 
       - name: Verify APK signing identity
         run: tools/ci/verify_apk_signature.sh build/android/FistPeron-debug.apk
+
+      - name: Verify native export plugin is packaged
+        run: tools/ci/verify_apk_plugin.sh build/android/FistPeron-debug.apk
 
       - name: Verify APK contents
         shell: bash

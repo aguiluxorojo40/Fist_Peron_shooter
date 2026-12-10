@@ -30,6 +30,8 @@ func _expect(cond: bool, what: String) -> void:
 
 
 func _wipe(dir: String) -> void:
+	if not DirAccess.dir_exists_absolute(dir):
+		return
 	for f in DirAccess.get_files_at(dir):
 		DirAccess.remove_absolute(dir.path_join(f))
 	for d in DirAccess.get_directories_at(dir):
@@ -227,7 +229,7 @@ func _t_no_space() -> void:
 	var svc := _service(c, "b1", be)
 	var s := svc.run_job({"type": "scan", "auto": true})
 	_expect(s["error"] == "no_space" and s["exported"] == 0, "a full disk is reported as no_space")
-	_expect(DirAccess.get_files_at(_public(c, "FPS/visual_audit")).is_empty(), "nothing partial is left when the disk is full")
+	_expect(not DirAccess.dir_exists_absolute(_public(c, "FPS/visual_audit")) or DirAccess.get_files_at(_public(c, "FPS/visual_audit")).is_empty(), "nothing partial is left when the disk is full")
 	_expect(FileAccess.file_exists(String(c["va"]).path_join("visual_audit_2026-12-09_01-00-00.zip")), "originals survive a full disk")
 	var failed := 0
 	for e in svc.get_history():
@@ -369,7 +371,7 @@ func _t_gameplay_gating() -> void:
 	svc.game_state = gs
 	svc.start()
 	await get_tree().create_timer(0.3).timeout
-	_expect(DirAccess.get_files_at(_public(c, "FPS/visual_audit")).is_empty() and svc._thread == null, "no export work and no thread while the player is in gameplay")
+	_expect((not DirAccess.dir_exists_absolute(_public(c, "FPS/visual_audit")) or DirAccess.get_files_at(_public(c, "FPS/visual_audit")).is_empty()) and svc._thread == null, "no export work and no thread while the player is in gameplay")
 	gs.set_phase(FakeGameState.Phase.MENU)
 	await svc.wait_idle()
 	_expect(FileAccess.file_exists(_public(c, "FPS/visual_audit/VA001.zip")), "work starts as soon as gameplay stops")

@@ -803,6 +803,12 @@ func _test_diagnostic_export() -> void:
 	_assertions += suite.assertions
 	_failures += suite.failures
 	suite.queue_free()
+	var native: Node = preload("res://tests/native_backend_tests.gd").new()
+	add_child(native)
+	await native.run()
+	_assertions += native.assertions
+	_failures += native.failures
+	native.queue_free()
 
 
 func _expect(condition: bool, description: String) -> void:

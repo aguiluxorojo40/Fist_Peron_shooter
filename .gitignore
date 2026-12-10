@@ -25,3 +25,9 @@ Thumbs.db
 *.log
 .tmp/
 .temp/
+
+# Plugin Android nativo: los binarios se compilan en CI (tools/ci/build_android_plugin.sh)
+/addons/fps_export/bin/*.aar
+/android_plugin/.gradle/
+/android_plugin/**/build/
+/android_plugin/local.properties

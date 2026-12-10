@@ -33,8 +33,23 @@ func read_public_sha(_dir: String, _name: String) -> String:
 	return ""
 
 
+## Like read_public_sha but tells WHY there is no hash: {ok, sha256, error} with error "not_found" (no such published
+## file), "pending" (a row exists but was never published) or a storage error ("io", "permission", ...). The default
+## derives it from read_public_sha, so simple backends need not override it.
+func read_public_sha_ex(dir: String, name: String) -> Dictionary:
+	var sha := read_public_sha(dir, name)
+	if sha != "":
+		return {"ok": true, "sha256": sha, "error": ""}
+	return {"ok": false, "sha256": "", "error": "not_found"}
+
+
 func read_public_text(_dir: String, _name: String) -> String:
 	return ""
+
+
+## Asks a write in progress on the worker thread to stop (called from the main thread). Default: nothing to do.
+func request_cancel() -> void:
+	pass
 
 
 ## Removes unpublished leftovers of interrupted writes. Returns how many were removed.

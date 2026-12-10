@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.library'
+}
+
+android {
+    namespace 'com.aguiluxorojo.fistperon.export'
+    compileSdk 35
+
+    defaultConfig {
+        // Mismo minSdk que la plantilla de Godot; MediaStore.Downloads exige API 29 y por debajo
+        // el plugin devuelve un error explícito "unsupported_api" en lugar de fallar en silencio.
+        minSdk 24
+        consumerProguardFiles 'consumer-rules.pro'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+}
+
+dependencies {
+    // API de plugins v2: la misma versión que las plantillas de exportación del proyecto.
+    compileOnly 'org.godotengine:godot:4.7.2.stable'
+
+    testImplementation 'junit:junit:4.13.2'
+
+    androidTestImplementation 'org.godotengine:godot:4.7.2.stable'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:rules:1.6.1'
+}

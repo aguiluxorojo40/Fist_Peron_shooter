@@ -20,6 +20,9 @@ const PHASE_EXPORTED := "exported"
 const PHASE_FAILED := "failed"
 
 const MAX_AUTO_ATTEMPTS := 5
+## Journal generation of the storage backend. Journals written by a build whose backend could mark a file exported
+## without a verified publication (APK B) are re-verified once, against the real public tree, by `_migrate_journal`.
+const BACKEND_GEN := 2
 const MAX_COLLISION_RETRIES := 25
 
 var backend: ExportBackend
@@ -103,6 +106,8 @@ func cancel() -> void:
 	_queue.clear()
 	_cancel = true
 	_mutex.unlock()
+	if backend != null:
+		backend.request_cancel()  # a native copy in progress polls its own flag
 
 
 func is_busy() -> bool:
@@ -319,6 +324,7 @@ func _run_job(job: Dictionary) -> Dictionary:
 		summary["held"] = true
 		return summary
 	backend.cleanup_pending()
+	_migrate_journal(summary)
 	_sync_counters_with_public()
 	var candidates: Array = []
 	match String(job["type"]):
@@ -334,7 +340,9 @@ func _run_job(job: Dictionary) -> Dictionary:
 	_register(candidates, summary)
 	var force := bool(job.get("force", false)) or String(job["type"]) != "scan"
 	_export_pending(summary, force, String(job.get("sha", "")))
-	_write_public_index()
+	var index_error := _write_public_index()
+	if index_error != "":
+		summary["index_error"] = index_error
 	_mutex.lock()
 	journal.data["last_run"] = {"at": Time.get_datetime_string_from_system(), "summary": summary.duplicate()}
 	journal.save()
@@ -345,6 +353,8 @@ func _run_job(job: Dictionary) -> Dictionary:
 func _scan_private() -> Array:
 	var out: Array = []
 	for dir in scan_dirs:
+		if not DirAccess.dir_exists_absolute(dir):
+			continue  # e.g. user://visual_audit before the first audit exists
 		for n in DirAccess.get_files_at(dir):
 			var cls := DiagnosticCatalog.classify_source(n)
 			if cls.is_empty():
@@ -360,6 +370,8 @@ func _scan_private() -> Array:
 
 func _collect_files(abs_dir: String, recursive: bool) -> Array:
 	var out: Array = []
+	if not DirAccess.dir_exists_absolute(abs_dir):
+		return out
 	for n in DirAccess.get_files_at(abs_dir):
 		out.append(abs_dir.path_join(n))
 	if recursive:
@@ -507,9 +519,15 @@ func _export_one(sha: String) -> String:
 		if backend.read_public_sha(dir, name) == sha:
 			return _mark(sha, ExportJournal.STATE_EXPORTED, "", e, sha)
 		var r := backend.write_file(dir, name, source, DiagnosticCatalog.mime(kind), sha, func(): return _cancel)
-		if bool(r["ok"]):
-			return _mark(sha, ExportJournal.STATE_EXPORTED, "", e, String(r["sha256"]))
-		var code := String(r["error"])
+		if bool(r.get("ok", false)):
+			# "ok" alone is never enough: the backend must report the SHA-256 it read back, and it must be ours.
+			var got := String(r.get("sha256", ""))
+			if got != sha:
+				return _mark(sha, ExportJournal.STATE_FAILED, "verify_failed", e)
+			return _mark(sha, ExportJournal.STATE_EXPORTED, "", e, got)
+		var code := String(r.get("error", "io"))
+		if code == "":
+			code = "io"
 		if code == "collision":
 			_mutex.lock()
 			e["number"] = journal.next_number(kind)
@@ -542,33 +560,106 @@ func _mark(sha: String, state: String, error: String, _e: Dictionary, dest_sha :
 
 
 ## Never reuse an identifier that already exists in the public tree (e.g. after a reinstall lost the private journal).
+## Backend I/O happens outside the mutex; an empty/missing/malformed public index is simply ignored.
 func _sync_counters_with_public() -> void:
-	_mutex.lock()
+	var seen: Array = []  # [kind, number]
 	for kind in DiagnosticCatalog.kind_ids():
 		for f in backend.list_public(DiagnosticCatalog.rel_dir(kind)):
 			var p := DiagnosticCatalog.parse_public_name(String(f["name"]))
 			if not p.is_empty():
-				journal.raise_counter(kind, int(p["number"]))
-	var idx = JSON.parse_string(backend.read_public_text(DiagnosticCatalog.PUBLIC_ROOT, DiagnosticCatalog.INDEX_NAME))
-	if idx is Dictionary:
-		for item in idx.get("entries", []):
-			var p2 := DiagnosticCatalog.parse_public_name(String(item.get("file", "")).get_file())
+				seen.append([String(kind), int(p["number"])])
+	var idx = _parse_index(backend.read_public_text(DiagnosticCatalog.PUBLIC_ROOT, DiagnosticCatalog.INDEX_NAME))
+	if idx is Dictionary and idx.get("entries", []) is Array:
+		for item in idx["entries"]:
+			if not (item is Dictionary):
+				continue
+			var p2 := DiagnosticCatalog.parse_public_name(str(item.get("file", "")).get_file())
 			if not p2.is_empty():
-				journal.raise_counter(String(p2["kind"]), int(p2["number"]))
+				seen.append([String(p2["kind"]), int(p2["number"])])
+	_mutex.lock()
+	for s2 in seen:
+		if (journal.data["counters"] as Dictionary).has(s2[0]):
+			journal.raise_counter(s2[0], s2[1])
 	_mutex.unlock()
 
 
-func _write_public_index() -> void:
+## Parses public index text without engine error spam: "" (missing/unreadable) and malformed JSON both give null.
+static func _parse_index(text: String):
+	if text.strip_edges() == "":
+		return null
+	var json := JSON.new()
+	if json.parse(text) != OK:
+		return null
+	return json.data
+
+
+## One-time re-verification of a journal written before BACKEND_GEN. Every entry that claims "exported" is checked
+## against the real public file (SHA-256 read back through the backend): if the copy is missing, still pending or
+## different, the entry goes back to "pending" (same identifier, so a half-published row is replaced, never duplicated);
+## failed/pending entries get their attempt counters reset so the automatic limit does not block the recovery.
+## The generation is only recorded once every entry could be checked (a transient storage error retries next run).
+func _migrate_journal(summary: Dictionary) -> void:
+	if int(journal.data.get("backend_gen", 1)) >= BACKEND_GEN:
+		return
+	var shas: Array = []
+	_mutex.lock()
+	shas = journal.entries().keys()
+	_mutex.unlock()
+	var complete := true
+	var demoted := 0
+	for sha in shas:
+		_mutex.lock()
+		var e: Dictionary = journal.entry(String(sha)).duplicate()
+		_mutex.unlock()
+		if e.is_empty():
+			continue
+		var st := String(e.get("state", ""))
+		if st != ExportJournal.STATE_EXPORTED:
+			_mutex.lock()
+			var cur: Dictionary = journal.entry(String(sha))
+			cur["attempts"] = 0
+			if st == ExportJournal.STATE_FAILED and String(cur.get("error", "")) not in ["source_missing"]:
+				cur["error"] = ""
+			_mutex.unlock()
+			continue
+		var r := backend.read_public_sha_ex(DiagnosticCatalog.rel_dir(String(e["kind"])), String(e["name"]))
+		var code := String(r.get("error", ""))
+		var good := bool(r.get("ok", false)) and String(r.get("sha256", "")) == String(sha)
+		if good:
+			continue
+		if bool(r.get("ok", false)) or code in ["not_found", "pending"]:
+			_mutex.lock()
+			var c2: Dictionary = journal.entry(String(sha))
+			c2["state"] = ExportJournal.STATE_PENDING
+			c2["error"] = ""
+			c2["attempts"] = 0
+			c2.erase("dest_sha")
+			c2.erase("exported_at")
+			_mutex.unlock()
+			demoted += 1
+			_notify_entry(String(sha))
+		else:
+			complete = false  # storage error: not a verdict, try again on the next run
+	if complete:
+		journal.data["backend_gen"] = BACKEND_GEN
+	summary["reverified_demoted"] = demoted
+	_mutex.lock()
+	journal.save()
+	_mutex.unlock()
+
+
+func _write_public_index() -> String:
 	_mutex.lock()
 	var items: Array = []
 	for sha in journal.entries():
 		var e: Dictionary = journal.entries()[sha]
-		if String(e["state"]) != ExportJournal.STATE_EXPORTED:
-			continue
+		if String(e["state"]) != ExportJournal.STATE_EXPORTED or String(e.get("dest_sha", "")) != String(sha):
+			continue  # the index only lists files whose publication was verified
 		items.append({"id": String(e["name"]).get_basename(), "kind": e["kind"], "file": "%s/%s" % [DiagnosticCatalog.KINDS[e["kind"]]["dir"], e["name"]],
 			"sha256": sha, "size": e["size"], "original_name": e["original_name"], "timestamp": e["timestamp"],
 			"source": e["source"], "exported_at": e.get("exported_at", "")})
 	_mutex.unlock()
 	items.sort_custom(func(a, b): return String(a["id"]) < String(b["id"]))
-	backend.write_text(DiagnosticCatalog.PUBLIC_ROOT, DiagnosticCatalog.INDEX_NAME,
+	var r := backend.write_text(DiagnosticCatalog.PUBLIC_ROOT, DiagnosticCatalog.INDEX_NAME,
 		JSON.stringify({"schema": 1, "generated": Time.get_datetime_string_from_system(), "build": build_id, "entries": items}, "\t"), "application/json")
+	return "" if bool(r.get("ok", false)) else String(r.get("error", "io"))

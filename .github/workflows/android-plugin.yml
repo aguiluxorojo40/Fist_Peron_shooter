@@ -1,0 +1,181 @@
+name: Android export plugin
+
+# Validación SIN secretos del plugin nativo de exportación (android_plugin/): pruebas unitarias JVM del algoritmo,
+# pruebas instrumentadas contra el MediaStore real de un emulador y una exportación Gradle de comprobación con una
+# clave desechable. No produce ni sube ningún APK entregable (eso es android-apk.yml, firmado con la clave fijada).
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "feat/diagnostic-export"
+    paths:
+      - "android_plugin/**"
+      - "addons/fps_export/**"
+      - "scripts/diagnostics/**"
+      - "tools/ci/build_android_plugin.sh"
+      - "tools/ci/install_android_build_template.sh"
+      - "tools/ci/verify_apk_plugin.sh"
+      - "export_presets.cfg"
+      - "project.godot"
+      - ".github/workflows/android-plugin.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-plugin-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-and-export:
+    name: JVM unit tests and Gradle export check
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Godot and cached export templates
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.7.2
+          install-templates: "true"
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "platforms;android-36" \
+            "build-tools;36.1.0" \
+            "ndk;29.0.14206865"
+
+      - name: Configure Android SDK paths for Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${HOME}/.config/godot"
+          java_home="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+          cat > "${HOME}/.config/godot/editor_settings-4.tres" <<EOF2
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/java_sdk_path = "${java_home}"
+          EOF2
+
+      - name: Build native export plugin (JVM unit tests + AAR)
+        run: tools/ci/build_android_plugin.sh
+
+      - name: Install Android Gradle build template
+        run: tools/ci/install_android_build_template.sh
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --import
+
+      - name: Run deterministic tests
+        run: tools/ci/run_tests.sh
+
+      - name: Create throwaway keystore (never the release identity)
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/throwaway"
+          mkdir -p "$dir"
+          pw="$(openssl rand -hex 16)"
+          echo "::add-mask::$pw"
+          keytool -genkeypair -keystore "$dir/throwaway.keystore" -storetype PKCS12 -alias check \
+            -keyalg RSA -keysize 2048 -validity 2 -dname "CN=plugin-check" \
+            -storepass "$pw" -keypass "$pw"
+          {
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$dir/throwaway.keystore"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=check"
+            echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=$pw"
+          } >> "$GITHUB_ENV"
+          keytool -list -v -keystore "$dir/throwaway.keystore" -storepass "$pw" -alias check \
+            | sed -n 's/^ *SHA256: *//p' | tr -d ':' | tr 'A-F' 'a-f' | head -1 > "$dir/cert.sha256"
+          test -s "$dir/cert.sha256"
+
+      - name: Export debug APK through Gradle
+        run: |
+          mkdir -p build/android
+          godot --headless --path . --export-debug "Android" build/android/PluginCheck-debug.apk
+
+      - name: Verify native export plugin is packaged
+        run: tools/ci/verify_apk_plugin.sh build/android/PluginCheck-debug.apk
+
+      - name: Verify Gradle signed with the supplied keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          apksigner="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          out="$("$apksigner" verify --print-certs -v build/android/PluginCheck-debug.apk)"
+          echo "$out" | head -20
+          expected="$(cat "${RUNNER_TEMP}/throwaway/cert.sha256")"
+          grep -qi "certificate SHA-256 digest: ${expected}" <<<"$out" || {
+            echo "::error::El APK de Gradle no está firmado con el keystore suministrado a Godot" >&2
+            exit 1
+          }
+          aapt2="${ANDROID_HOME}/build-tools/35.0.0/aapt2"
+          "$aapt2" dump badging build/android/PluginCheck-debug.apk | grep -E "^package:|^native-code|^uses-permission"
+          if "$aapt2" dump badging build/android/PluginCheck-debug.apk | grep -q "android.permission.INTERNET"; then
+            echo "::error::Unexpected INTERNET permission in the APK" >&2
+            exit 1
+          fi
+
+      - name: Remove throwaway keystore
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/throwaway"
+
+  instrumented:
+    name: Instrumented MediaStore tests (API ${{ matrix.api-level }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [29, 34]
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run instrumented tests on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          working-directory: android_plugin
+          script: ./gradlew --no-daemon --console=plain :fps_export:connectedDebugAndroidTest
+
+      - name: Upload instrumentation reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: instrumented-reports-api${{ matrix.api-level }}
+          path: android_plugin/fps_export/build/reports/androidTests
+          if-no-files-found: ignore
+          retention-days: 7
