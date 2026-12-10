@@ -46,5 +46,11 @@ func share(_dir: String, _name: String, _mime: String) -> Dictionary:
 	return {"ok": false, "error": "unavailable"}
 
 
+## Opens the public folder `dir` (e.g. "FPS/visual_audit") in the system file manager. {ok, error}; ok only means the
+## request was dispatched.
+func open_location(_dir: String) -> Dictionary:
+	return {"ok": false, "error": "unavailable"}
+
+
 func location_hint() -> String:
 	return "Download/FPS/"

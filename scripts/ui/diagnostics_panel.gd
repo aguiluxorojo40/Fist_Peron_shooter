@@ -14,6 +14,7 @@ var _list: ItemList
 var _result: Label
 var _buttons := {}
 var _selftest_thread: Thread
+var _scroll: ScrollContainer
 
 
 func _ready() -> void:
@@ -32,12 +33,12 @@ func _build() -> void:
 	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(dim)
 	var scroll := ScrollContainer.new()
+	_scroll = scroll
 	scroll.set_anchors_preset(Control.PRESET_FULL_RECT)
-	scroll.offset_left = 24
-	scroll.offset_right = -24
-	scroll.offset_top = 16
-	scroll.offset_bottom = -16
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)
+	_apply_safe_area()
+	get_viewport().size_changed.connect(_apply_safe_area)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 8)
@@ -86,6 +87,26 @@ func _build() -> void:
 	_buttons["close"] = close
 
 
+## Margins inside the display's safe area (notch, rounded corners, gesture bar), never less than the old fixed 24/16.
+func _apply_safe_area() -> void:
+	if _scroll == null or not is_inside_tree():
+		return
+	var visible_rect := get_viewport().get_visible_rect()
+	var safe := SafeArea.get_rect(get_viewport())
+	_scroll.offset_left = maxf(24.0, safe.position.x - visible_rect.position.x + 8.0)
+	_scroll.offset_top = maxf(16.0, safe.position.y - visible_rect.position.y + 8.0)
+	_scroll.offset_right = -maxf(24.0, visible_rect.end.x - safe.end.x + 8.0)
+	_scroll.offset_bottom = -maxf(16.0, visible_rect.end.y - safe.end.y + 8.0)
+
+
+static func state_label(state: String) -> String:
+	match state:
+		ExportJournal.STATE_EXPORTED: return "exportada"
+		ExportJournal.STATE_PENDING: return "pendiente"
+		ExportJournal.STATE_FAILED: return "error de exportación"
+	return state
+
+
 func button(id: String) -> Button:
 	return _buttons.get(id)
 
@@ -109,7 +130,10 @@ func refresh() -> void:
 	var keep := selected_sha()
 	_list.clear()
 	for e in service.get_history():
-		var idx := _list.add_item("%s  [%s]  %s%s" % [e["name"], e["state"], String(e["original_name"]), "  ! " + String(e["error"]) if String(e["error"]) != "" else ""])
+		var shown := String(e["state"])
+		if shown == ExportJournal.STATE_EXPORTED and String(e.get("dest_sha", "")) != String(e["sha"]):
+			shown = ExportJournal.STATE_FAILED  # published but not verified: never shown as a success
+		var idx := _list.add_item("%s  [%s]  %s%s" % [e["name"], state_label(shown), String(e["original_name"]), "  ! " + PauseOverlay.export_error_text(String(e["error"])) if String(e["error"]) != "" else ""])
 		_list.set_item_metadata(idx, e["sha"])
 		if e["sha"] == keep:
 			_list.select(idx)
@@ -134,7 +158,10 @@ func _on_button(id: String) -> void:
 			service.import_directory(OS.get_system_dir(OS.SYSTEM_DIR_DOWNLOADS).path_join(DiagnosticCatalog.PUBLIC_ROOT))
 			_result.text = "Buscando archivos recuperados en Download/FPS… (si Android no permite listarlos, usa «Importar archivos (SAF)»)"
 		"import_saf": _import_saf()
-		"location": _result.text = "Los archivos se publican en %s (visual_audit/VA001.zip, logs/, performance/, diagnostics/, crashes/, index.json). Ábrelos con el gestor de archivos → Descargas → FPS." % service.backend.location_hint()
+		"location":
+			var opened := service.open_location("FPS/visual_audit")
+			_result.text = "Los archivos se publican en %s (visual_audit/VA001.zip, logs/, performance/, diagnostics/, crashes/, index.json).%s Si no se abre: Archivos → Descargas → FPS." % [
+				service.backend.location_hint(), " Abriendo la carpeta…" if bool(opened.get("ok", false)) else " No se pudo abrir (%s)." % PauseOverlay.export_error_text(String(opened.get("error", "")))]
 		"bundle":
 			var out := "user://diagnostics/bundles/DIAG_%s.zip" % Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
 			var err := DiagnosticTools.create_diag_bundle(out, DiagnosticExport.JOURNAL_PATH)

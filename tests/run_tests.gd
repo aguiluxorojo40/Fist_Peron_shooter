@@ -951,7 +951,10 @@ func _test_visual_audit_pipeline() -> void:
 	_expect(((await overlay.start_visual_audit()) as Dictionary).is_empty(), "a second audit cannot start while one is running")
 	var overlay_result: Dictionary = await first
 	_expect(not overlay.is_audit_running() and not button.disabled, "the button is re-enabled when the audit ends")
-	_expect((overlay.get_node("Center/Panel/AuditStatus") as Label).text.contains("ZIP:"), "the overlay shows where the ZIP was written")
+	var audit_text := (overlay.get_node("Center/Panel/AuditStatus") as Label).text
+	_expect(audit_text.contains("AUDIT") and not audit_text.contains("ZIP:") and not audit_text.contains("user://"), "the overlay summarises the audit without exposing the private ZIP path")
+	var card := overlay.get_node("Center/Panel/ExportCard") as VBoxContainer
+	_expect(card.visible and (overlay.get_node("Center/Panel/ExportCard/ExportState") as Label).text.begins_with("AUDITORÍA GENERADA"), "the export card reports where the audit stands (generated; this headless run has no public storage)")
 	DirAccess.remove_absolute(String(overlay_result.get("zip_path", "")))
 	overlay.free()
 

@@ -6,6 +6,17 @@ extends Node
 const FakeGameState = preload("res://tests/fixtures/fake_game_state.gd")
 const ROOT := "user://ci_export"
 
+
+## Filesystem backend whose write hook lets a test observe the service while a copy is in flight.
+class ProbeBackend extends FilesystemExportBackend:
+	var on_write: Callable
+
+	func write_file(dir: String, name: String, source_path: String, mime: String, expected_sha: String, cancel: Callable) -> Dictionary:
+		if on_write.is_valid():
+			on_write.call()
+		return super.write_file(dir, name, source_path, mime, expected_sha, cancel)
+
+
 var assertions := 0
 var failures := 0
 var _n := 0
@@ -81,6 +92,10 @@ func run() -> void:
 	await _t_hold_ab()
 	await _t_logs_and_tools()
 	await _t_panel()
+	await _t_phases_and_signals()
+	await _t_pause_card()
+	await _t_pause_layout()
+	await _t_mobile_controls_during_pause()
 	_wipe(ProjectSettings.globalize_path(ROOT))
 
 
@@ -439,3 +454,194 @@ func _t_panel() -> void:
 	panel.button("close").pressed.emit()
 	_expect(closed[0], "the panel closes")
 	svc.queue_free()
+
+
+func _texts(node: Node, out: Array) -> Array:
+	if node is Label:
+		out.append((node as Label).text)
+	elif node is BaseButton:
+		out.append((node as BaseButton).text)
+	for child in node.get_children():
+		_texts(child, out)
+	return out
+
+
+func _frames(n := 3) -> void:
+	for _i in n:
+		await get_tree().process_frame
+
+
+func _t_phases_and_signals() -> void:
+	var c := _fresh_case()
+	var p := _va(c, "2026-12-09_01-00-00", "phases " + "z".repeat(4000))
+	var be := ProbeBackend.new(String(c["public"]))
+	var svc := _service(c, "b1", be)
+	var seen: Array[String] = []
+	svc.entry_updated.connect(func(_sha, info): seen.append(String(info["phase"])))
+	var before := svc.describe_origin(p)
+	_expect(before["phase"] == DiagnosticExportService.PHASE_GENERATED and before["name"] == "" and before["public_dir"] == "Download/FPS/visual_audit", "an audit the service has not registered yet is 'generated' and has no public name")
+	var bare := DiagnosticExportService.new()
+	_expect(bare.describe_origin(p)["phase"] == DiagnosticExportService.PHASE_UNAVAILABLE, "without a usable backend an audit is 'unavailable', not pending")
+	var during: Array = []
+	be.on_write = func(): during.append(svc.describe_origin(p)["phase"])
+	svc.run_job({"type": "scan", "auto": true})
+	await _frames()
+	_expect(during == [DiagnosticExportService.PHASE_EXPORTING], "while the copy is in flight the file is 'exporting'")
+	_expect(seen == ["pending", "exporting", "exported"], "entry_updated reports pending, exporting, exported in order (got %s)" % str(seen))
+	var done := svc.describe_origin(p)
+	_expect(done["phase"] == DiagnosticExportService.PHASE_EXPORTED and done["name"] == "VA001.zip" and done["public_path"] == "Download/FPS/visual_audit/VA001.zip", "the exported audit exposes its real public name and path")
+	_expect(svc.describe_origin("user://visual_audit/" + p.get_file())["phase"] == DiagnosticExportService.PHASE_EXPORTED, "an entry is found by file name whether the caller holds an absolute or a user:// path")
+	var sha := String(done["sha"])
+	svc.journal.entry(sha)["dest_sha"] = ""
+	var tampered := svc.describe_entry(sha)
+	_expect(tampered["phase"] == DiagnosticExportService.PHASE_FAILED and tampered["error"] == "verify_mismatch", "an entry whose published SHA-256 is not confirmed is never reported as exported")
+	svc.journal.entry(sha)["dest_sha"] = sha
+	var opened := svc.open_location()
+	_expect(bool(opened["ok"]) and be.opened == ["FPS/visual_audit"], "the service opens the public folder through the backend")
+	_expect(not bool(bare.open_location()["ok"]), "opening a location without a backend reports failure")
+	bare.free()
+	# A failed verification is reported as failed (never as exported) and a retry then succeeds.
+	var c2 := _fresh_case()
+	var p2 := _va(c2, "2026-12-09_02-00-00", "second " + "y".repeat(4000))
+	var be2 := ProbeBackend.new(String(c2["public"]))
+	be2.corrupt_next = true
+	var svc2 := _service(c2, "b1", be2)
+	var seen2: Array[String] = []
+	svc2.entry_updated.connect(func(_sha, info): seen2.append(String(info["phase"])))
+	svc2.run_job({"type": "scan", "auto": true})
+	await _frames()
+	var failed := svc2.describe_origin(p2)
+	_expect(seen2 == ["pending", "exporting", "failed"] and failed["phase"] == DiagnosticExportService.PHASE_FAILED and failed["error"] == "verify_failed", "a copy that fails SHA-256 verification ends as failed, never as exported (got %s)" % str(seen2))
+	svc2.run_job({"type": "entry", "sha": String(failed["sha"])})
+	await _frames()
+	_expect(seen2 == ["pending", "exporting", "failed", "exporting", "exported"] and svc2.describe_origin(p2)["phase"] == DiagnosticExportService.PHASE_EXPORTED, "retrying the failed entry exports it (got %s)" % str(seen2))
+	svc.queue_free()
+	svc2.queue_free()
+
+
+func _t_pause_card() -> void:
+	var c := _fresh_case()
+	var p := _va(c, "2026-12-09_01-00-00", "card " + "c".repeat(3000))
+	var be := ProbeBackend.new(String(c["public"]))
+	var svc := _service(c, "b1", be)
+	var overlay: PauseOverlay = preload("res://scenes/ui/pause_overlay.tscn").instantiate()
+	overlay.export_service = svc
+	add_child(overlay)
+	EventBus.gameplay_pause_changed.emit(true)
+	await _frames()
+	var base := "Center/Panel/ExportCard/"
+	var state := overlay.get_node(base + "ExportState") as Label
+	var path_label := overlay.get_node(base + "ExportPath") as Label
+	var note := overlay.get_node(base + "ExportNote") as Label
+	var open_b := overlay.get_node(base + "ExportActions/OpenLocation") as Button
+	var share_b := overlay.get_node(base + "ExportActions/Share") as Button
+	var retry_b := overlay.get_node(base + "ExportActions/Retry") as Button
+	_expect(not overlay.get_node("Center/Panel/ExportCard").visible, "no export card before an audit exists")
+	overlay.track_audit(p)
+	_expect(state.text.begins_with("AUDITORÍA GENERADA") and open_b.disabled and share_b.disabled and retry_b.visible and retry_b.text == "EXPORTAR AHORA", "a generated audit offers 'export now' and no open/share yet")
+	svc.run_job({"type": "scan", "auto": true})
+	await _frames()
+	_expect(state.text == "EXPORTADA Y VERIFICADA (SHA-256): VA001.zip" and path_label.text == "Download/FPS/visual_audit/VA001.zip", "the card shows the real public name and Download/FPS/visual_audit/ once verified")
+	_expect(not open_b.disabled and not share_b.disabled and not retry_b.visible, "an exported audit enables open location and share, and hides retry")
+	var shown := "\n".join(_texts(overlay, []))
+	_expect(not shown.contains("user://") and not shown.contains(String(c["base"])) and not shown.contains("/data/data") and not shown.contains(p.get_file()), "no private path or long original name is visible outside the technical details")
+	share_b.pressed.emit()
+	_expect(be.shared == ["FPS/visual_audit/VA001.zip"] and note.visible and note.text.contains("VA001.zip"), "SHARE goes through the backend and says what it shares")
+	open_b.pressed.emit()
+	_expect(be.opened == ["FPS/visual_audit"] and note.text.contains("Abriendo"), "ABRIR UBICACIÓN asks the backend to open Download/FPS/visual_audit")
+	var toggle := overlay.get_node("Center/Panel/DetailsToggle") as Button
+	var details := overlay.get_node("Center/Panel/Details") as Label
+	_expect(not details.visible, "technical details start collapsed")
+	toggle.button_pressed = true
+	await _frames()
+	_expect(details.visible and details.text.contains(p) and details.text.contains(String(svc.describe_origin(p)["sha"])), "the technical details are the place for the private path and the SHA-256")
+	toggle.button_pressed = false
+	_expect(not details.visible, "the details collapse again")
+	# Failure: reported as an error, never as success; retry recovers.
+	var p2 := _va(c, "2026-12-09_02-00-00", "card two " + "d".repeat(3000))
+	be.corrupt_next = true
+	overlay.track_audit(p2)
+	svc.run_job({"type": "scan", "auto": true})
+	await _frames()
+	_expect(state.text.begins_with("ERROR DE EXPORTACIÓN") and not state.text.contains("EXPORTADA") and retry_b.visible and retry_b.text == "REINTENTAR" and open_b.disabled and share_b.disabled, "a failed export shows an error, offers retry and offers no open/share")
+	retry_b.pressed.emit()
+	await svc.wait_idle()
+	await _frames()
+	_expect(state.text == "EXPORTADA Y VERIFICADA (SHA-256): VA002.zip" and not retry_b.visible, "REINTENTAR re-exports the failed audit and the card follows through the service's signals")
+	_expect(not note.visible or not note.text.contains("Reintentando"), "the retry note does not outlive the retry")
+	# Pure presentation rules.
+	for phase in [DiagnosticExportService.PHASE_GENERATED, DiagnosticExportService.PHASE_UNAVAILABLE, DiagnosticExportService.PHASE_PENDING, DiagnosticExportService.PHASE_EXPORTING, DiagnosticExportService.PHASE_FAILED, DiagnosticExportService.PHASE_EXPORTED]:
+		var line := PauseOverlay.export_headline({"phase": phase, "name": "VA009.zip", "error": "io"})
+		_expect(line.contains("EXPORTADA") == (phase == DiagnosticExportService.PHASE_EXPORTED), "only the exported phase says EXPORTADA (%s)" % phase)
+	_expect(PauseOverlay.export_headline({"phase": "pending", "name": "VA009.zip"}).contains("PENDIENTE") and PauseOverlay.export_headline({"phase": "exporting", "name": "VA009.zip"}).begins_with("EXPORTANDO"), "pending and exporting have their own wording")
+	EventBus.gameplay_pause_changed.emit(false)
+	overlay.free()
+	svc.queue_free()
+
+
+func _t_pause_layout() -> void:
+	_expect(is_equal_approx(PauseOverlay.fit_scale(Vector2(560, 600), Vector2(1248, 688)), 1.0), "content that fits is not scaled")
+	_expect(is_equal_approx(PauseOverlay.fit_scale(Vector2(560, 800), Vector2(1248, 688)), 0.86), "content that is too tall is scaled uniformly to fit")
+	_expect(is_equal_approx(PauseOverlay.fit_scale(Vector2(560, 5000), Vector2(1248, 688)), PauseOverlay.MIN_FIT_SCALE), "the scale never drops below the readability floor")
+	_expect(PauseOverlay.fit_scale(Vector2.ZERO, Vector2(100, 100)) == 1.0, "degenerate sizes do not scale")
+	# A very long private path in the details must wrap, not widen the menu beyond the screen.
+	var c := _fresh_case()
+	var deep := String(c["base"]).path_join("p".repeat(120)).path_join("q".repeat(120))
+	DirAccess.make_dir_recursive_absolute(deep)
+	var long_file := deep.path_join("visual_audit_2026-12-09_09-00-00.zip")
+	_write(long_file, "long path audit")
+	var svc := _service(c, "b1", FilesystemExportBackend.new(String(c["public"])))
+	var overlay: PauseOverlay = preload("res://scenes/ui/pause_overlay.tscn").instantiate()
+	overlay.export_service = svc
+	add_child(overlay)
+	EventBus.gameplay_pause_changed.emit(true)
+	overlay.track_audit(long_file)
+	(overlay.get_node("Center/Panel/DetailsToggle") as Button).button_pressed = true
+	await _frames(4)
+	var vp := overlay.get_viewport()
+	var safe := SafeArea.get_rect(vp)
+	var rect := overlay.get_visual_rect()
+	var details := overlay.get_node("Center/Panel/Details") as Label
+	_expect(details.autowrap_mode == TextServer.AUTOWRAP_ARBITRARY and details.get_line_count() > 3 and details.size.x <= PauseOverlay.CARD_WIDTH + 1.0, "a long private path wraps inside the technical details")
+	_expect(safe.grow(0.5).encloses(rect), "the menu with the card and details open stays inside the safe area (%s in %s)" % [rect, safe])
+	_expect(rect.size.x <= vp.get_visible_rect().size.x, "a long path never makes the menu wider than the screen")
+	# Safe-area margins: pretend a notch ate the left edge and a gesture bar the bottom.
+	overlay._center.offset_left = 0.0
+	overlay._apply_layout()
+	_expect(overlay._center.offset_left >= PauseOverlay.LAYOUT_MARGIN - 0.5 and overlay._center.offset_top >= PauseOverlay.LAYOUT_MARGIN - 0.5 and overlay._center.offset_right <= -(PauseOverlay.LAYOUT_MARGIN - 0.5) and overlay._center.offset_bottom <= -(PauseOverlay.LAYOUT_MARGIN - 0.5), "the menu keeps at least the layout margin from every screen edge")
+	var buttons_ok := true
+	for id in ["Resume", "CopyLog", "FullAudit", "Diagnostics"]:
+		var b := overlay.get_node("Center/Panel/" + id) as Button
+		buttons_ok = buttons_ok and (b.get_global_transform() * Rect2(Vector2.ZERO, b.size)).size.y >= 48.0
+	_expect(buttons_ok, "buttons stay at least 48 px tall even when the menu is scaled to fit")
+	EventBus.gameplay_pause_changed.emit(false)
+	overlay.free()
+	svc.queue_free()
+
+
+func _t_mobile_controls_during_pause() -> void:
+	var mc := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	mc.always_visible = true
+	add_child(mc)
+	await _frames(2)
+	_expect(mc.visible, "combat controls are visible during gameplay")
+	EventBus.gameplay_pause_changed.emit(true)
+	_expect(not mc.visible, "combat controls are hidden while the pause menu is open")
+	var touch := InputEventScreenTouch.new()
+	touch.index = 0
+	touch.pressed = true
+	touch.position = Vector2(1100, 550)
+	mc._unhandled_input(touch)
+	_expect(mc.get_active_touch_count() == 0 and not Input.is_action_pressed("fire"), "hidden combat controls ignore touches")
+	EventBus.gameplay_pause_changed.emit(true)
+	EventBus.gameplay_pause_changed.emit(false)
+	_expect(mc.visible, "resuming restores the combat controls (a repeated pause signal does not lose the saved state)")
+	mc.free()
+	var inert := (load("res://scenes/ui/mobile_controls.tscn") as PackedScene).instantiate() as MobileControls
+	add_child(inert)
+	await _frames(2)
+	var was_visible := inert.visible
+	EventBus.gameplay_pause_changed.emit(true)
+	EventBus.gameplay_pause_changed.emit(false)
+	_expect(inert.visible == was_visible, "pausing never shows controls that were hidden (no touch hardware)")
+	inert.free()

@@ -6,6 +6,18 @@ extends Node
 
 signal changed
 signal job_finished(summary: Dictionary)
+## One diagnostic file changed phase (registered, exporting, exported, failed). `info` is describe_entry(sha).
+## Always emitted on the main thread, so UI code can react to it directly.
+signal entry_updated(sha: String, info: Dictionary)
+
+## Phases shown to the player for one diagnostic file. "exported" is only reported once the published copy has been
+## read back and its SHA-256 equals the original's (see describe_entry).
+const PHASE_GENERATED := "generated"      # the file exists but the service has not registered it yet
+const PHASE_UNAVAILABLE := "unavailable"  # generated, and this platform/backend cannot publish it
+const PHASE_PENDING := "pending"
+const PHASE_EXPORTING := "exporting"
+const PHASE_EXPORTED := "exported"
+const PHASE_FAILED := "failed"
 
 const MAX_AUTO_ATTEMPTS := 5
 const MAX_COLLISION_RETRIES := 25
@@ -23,6 +35,7 @@ var _queue: Array[Dictionary] = []
 var _cancel := false
 var _busy := false
 var _last_summary := {}
+var _exporting_sha := ""
 
 
 func setup(p_backend: ExportBackend, journal_path: String, p_build_id: String) -> void:
@@ -146,6 +159,81 @@ func share_last() -> Dictionary:
 		if String(e["state"]) == ExportJournal.STATE_EXPORTED and (best.is_empty() or String(e.get("exported_at", "")) >= String(best.get("exported_at", ""))):
 			best = e
 	return share_entry(String(best["sha"])) if not best.is_empty() else {"ok": false, "error": "nothing_exported"}
+
+
+## Opens the public folder of a kind in the system file manager through the backend (Android: Intent). The result
+## only says whether the request was dispatched; the UI always keeps the textual path visible as well.
+func open_location(rel_dir := "FPS/visual_audit") -> Dictionary:
+	if backend == null:
+		return {"ok": false, "error": "unavailable"}
+	return backend.open_location(rel_dir)
+
+
+## Player-facing description of one journal entry. `phase` is "exported" ONLY when the journal says exported AND the
+## SHA-256 read back from the published copy (dest_sha) equals the original's: no success without verification.
+func describe_entry(sha: String) -> Dictionary:
+	if journal == null:
+		return {}
+	_mutex.lock()
+	var e: Dictionary = journal.entry(sha).duplicate()
+	var exporting := _exporting_sha == sha
+	_mutex.unlock()
+	if e.is_empty():
+		return {}
+	var kind := String(e["kind"])
+	var dir := DiagnosticCatalog.rel_dir(kind)
+	var phase := PHASE_PENDING
+	var error := String(e.get("error", ""))
+	match String(e["state"]):
+		ExportJournal.STATE_EXPORTED:
+			if String(e.get("dest_sha", "")) == sha:
+				phase = PHASE_EXPORTED
+			else:
+				phase = PHASE_FAILED
+				error = "verify_mismatch"
+		ExportJournal.STATE_FAILED:
+			phase = PHASE_FAILED
+	if exporting and phase != PHASE_EXPORTED:
+		phase = PHASE_EXPORTING
+	return {"sha": sha, "phase": phase, "kind": kind, "name": String(e["name"]), "dir": dir, "public_dir": "Download/" + dir,
+		"public_path": "Download/%s/%s" % [dir, e["name"]], "error": error, "size": int(e.get("size", 0)),
+		"private_path": String(e.get("origin", "")), "original_name": String(e.get("original_name", "")),
+		"attempts": int(e.get("attempts", 0)), "backend": backend.backend_name() if backend != null else "none", "build": String(e.get("build", ""))}
+
+
+## Same as describe_entry for the journal entry created from a given audit file (matched by file name, because the
+## caller may hold an absolute path while the journal keeps the user:// one). A file the service has not registered
+## yet is reported as "generated" (or "unavailable" when nothing can be published on this platform).
+func describe_origin(path: String) -> Dictionary:
+	var file := path.get_file()
+	var found := ""
+	if journal != null:
+		_mutex.lock()
+		for sha in journal.entries():
+			var e: Dictionary = journal.entries()[sha]
+			if String(e.get("original_name", "")) == file or String(e.get("origin", "")).get_file() == file:
+				found = String(sha)
+				break
+		_mutex.unlock()
+	if found != "":
+		return describe_entry(found)
+	var cls := DiagnosticCatalog.classify_source(file)
+	var kind := String(cls["kind"]) if not cls.is_empty() else "va"
+	var dir := DiagnosticCatalog.rel_dir(kind)
+	var available := backend != null and backend.is_available()
+	return {"sha": "", "phase": PHASE_GENERATED if available else PHASE_UNAVAILABLE, "kind": kind, "name": "", "dir": dir,
+		"public_dir": "Download/" + dir, "public_path": "", "error": "", "size": _file_size(path) if FileAccess.file_exists(path) else 0,
+		"private_path": path, "original_name": file, "attempts": 0, "backend": backend.backend_name() if backend != null else "none", "build": build_id}
+
+
+## Safe from the worker thread: the phase is captured NOW (so listeners see every step in order) and the signal is
+## delivered on the main thread.
+func _notify_entry(sha: String) -> void:
+	call_deferred("_emit_entry", sha, describe_entry(sha))
+
+
+func _emit_entry(sha: String, info: Dictionary) -> void:
+	entry_updated.emit(sha, info)
 
 
 ## Test/diagnostic helper: blocks until the queue is drained and the worker is idle.
@@ -341,6 +429,7 @@ func _register(candidates: Array, summary: Dictionary) -> void:
 			summary["imported"] += 1
 		journal.save()
 		_mutex.unlock()
+		_notify_entry(sha)
 
 
 ## A published file of the same kind and size whose SHA-256 equals `sha` ({} if none is visible to this installation).
@@ -377,7 +466,15 @@ func _export_pending(summary: Dictionary, force: bool, only_sha: String) -> void
 	for sha in shas:
 		if _cancel or _gameplay_active():
 			return
+		_mutex.lock()
+		_exporting_sha = String(sha)
+		_mutex.unlock()
+		_notify_entry(String(sha))
 		var result := _export_one(String(sha))
+		_mutex.lock()
+		_exporting_sha = ""
+		_mutex.unlock()
+		_notify_entry(String(sha))
 		if result == "exported":
 			summary["exported"] += 1
 		elif result == "no_space":

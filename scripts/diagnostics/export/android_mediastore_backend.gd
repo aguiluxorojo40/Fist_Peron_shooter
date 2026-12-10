@@ -262,6 +262,56 @@ func share(dir: String, name: String, mime: String) -> Dictionary:
 	return {"ok": true, "error": ""}
 
 
+func _new_intent(intent_cls):
+	for ctor in ["new", "Intent"]:
+		if intent_cls.has_java_method(ctor):
+			return intent_cls.call(ctor)
+	return null
+
+
+## Intents that show the public folder, best first. Both are plain system intents (no permission, no storage access):
+##  1. VIEW on the folder's document URI with the directory MIME type, understood by the system Files/DocumentsUI app;
+##  2. DownloadManager.ACTION_VIEW_DOWNLOADS, the system "Downloads" screen (always present, but not inside FPS/).
+func _location_intents(dir: String) -> Array:
+	var intent_cls = JavaClassWrapper.wrap("android.content.Intent")
+	var out: Array = []
+	var folder = _new_intent(intent_cls)
+	if folder != null:
+		var doc := "content://com.android.externalstorage.documents/document/%s" % ("primary:Download/%s" % dir).uri_encode()
+		folder.setAction("android.intent.action.VIEW")
+		folder.setDataAndType(_uri_cls.parse(doc), "vnd.android.document/directory")
+		folder.addFlags(1)  # FLAG_GRANT_READ_URI_PERMISSION
+		out.append({"name": "folder", "intent": folder})
+	var downloads = _new_intent(intent_cls)
+	if downloads != null:
+		downloads.setAction("android.intent.action.VIEW_DOWNLOADS")
+		out.append({"name": "downloads", "intent": downloads})
+	return out
+
+
+func _resolves(intent) -> bool:
+	var pm = _activity.getPackageManager()
+	return pm != null and intent.resolveActivity(pm) != null
+
+
+## Java exceptions cannot be caught from GDScript, so a handler is looked up first (resolveActivity). Android 11+
+## package visibility can hide a handler from that query even though startActivity would work: if nothing resolves, the
+## Downloads screen is started anyway and the result is flagged `unverified` so the UI keeps the textual path visible.
+func open_location(dir: String) -> Dictionary:
+	if not is_available():
+		return {"ok": false, "error": "unavailable"}
+	var candidates := _location_intents(dir)
+	if candidates.is_empty():
+		return {"ok": false, "error": "io", "detail": "Intent constructor not callable"}
+	for c in candidates:
+		if _resolves(c["intent"]):
+			_activity.startActivity(c["intent"])
+			return {"ok": true, "error": "", "via": c["name"], "unverified": false}
+	var last: Dictionary = candidates[candidates.size() - 1]
+	_activity.startActivity(last["intent"])
+	return {"ok": true, "error": "", "via": last["name"], "unverified": true}
+
+
 ## On-device proof of every capability the exporter depends on. Writes only to Download/FPS/diagnostics/ and cleans up.
 ## Returns {name: {ok, detail}}; the panel shows it and the log records it. THIS is what decides JavaClassWrapper vs plugin.
 func selftest() -> Dictionary:
@@ -288,6 +338,12 @@ func selftest() -> Dictionary:
 	out["list_public"] = {"ok": listed, "detail": ""}
 	var dup := write_file("FPS/diagnostics", name, tmp, "application/octet-stream", sha, Callable())
 	out["collision_detected"] = {"ok": String(dup.get("error", "")) == "collision", "detail": JSON.stringify(dup)}
+	var intents := _location_intents("FPS/visual_audit")
+	var resolved := []
+	for c in intents:
+		resolved.append("%s=%s" % [c["name"], str(_resolves(c["intent"]))])
+	# Informational: shows which "open location" intent the phone can resolve; the button is what proves it.
+	out["open_location_intents"] = {"ok": not intents.is_empty(), "detail": ", ".join(resolved)}
 	var uri = _find_uri("FPS/diagnostics", name)
 	out["delete_own_file"] = {"ok": uri != null and int(_resolver.delete(uri, null, null)) == 1, "detail": ""}
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp))

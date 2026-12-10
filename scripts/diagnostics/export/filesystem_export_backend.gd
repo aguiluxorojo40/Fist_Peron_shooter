@@ -14,6 +14,7 @@ var corrupt_next := false
 ## but creating a name that exists still collides.
 var hide_listing := false
 var shared: Array[String] = []
+var opened: Array[String] = []
 
 
 func _init(p_root: String = "") -> void:
@@ -137,4 +138,9 @@ func cleanup_pending() -> int:
 
 func share(dir: String, name: String, _mime: String) -> Dictionary:
 	shared.append(dir + "/" + name)
+	return {"ok": true, "error": ""}
+
+
+func open_location(dir: String) -> Dictionary:
+	opened.append(dir)
 	return {"ok": true, "error": ""}

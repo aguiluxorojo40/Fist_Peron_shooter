@@ -22,7 +22,7 @@ Nada que instalar: es un autoload (`DiagnosticExport`). En escritorio queda iner
 En Android se activa solo. Ubicación: Archivos → Descargas → FPS.
 
 ## Pruebas
-`tools/ci/run_tests.sh` → 1906 aserciones (1805 previas + 101 del exportador), 0 fallos. Cubren numeración, recuperación
+`tools/ci/run_tests.sh` → 1952 aserciones (1805 previas + 147 del exportador y su interfaz), 0 fallos. Cubren numeración, recuperación
 histórica, duplicados, persistencia, diario corrupto/perdido, interrupción, falta de espacio, cancelación, integridad
 (SHA), colisiones tras reinstalación, importación manual, concurrencia (hilos), gating de gameplay, pausa A→B y panel.
 
@@ -54,3 +54,30 @@ misma firma, `versionCode` creciente.
 3. Cerrar la app. Instalar APK B **encima, sin desinstalar** (si Android lo rechaza, clasifica el motivo con `tools/rescue/diagnose_install.sh`: solo `FIRMA` indica certificado distinto; `compare_apk_signers.sh` lo predice antes).
 4. Abrir B: el diario muestra 2 builds; la auditoría de A se recupera sola a `Download/FPS/visual_audit/VA00n.zip`; comprobar partida/ajustes intactos, SHA-256 en `index.json`, sin duplicados.
 5. Repetir: nuevo export, «Exportar todo» (sin duplicados), matar la app durante una exportación y reabrir (reanuda), compartir un ZIP desde el panel.
+
+## Menú de pausa: estado de la exportación (APK C)
+
+Tras una auditoría, el menú de pausa muestra una tarjeta que sigue al servicio por señales (`entry_updated`, `changed`),
+sin temporizadores. Estados, en orden:
+
+| Fase del servicio | Texto | Acciones |
+|---|---|---|
+| `generated` | AUDITORÍA GENERADA: falta exportarla | EXPORTAR AHORA |
+| `unavailable` | …la exportación no está disponible en esta plataforma | — |
+| `pending` | EXPORTACIÓN PENDIENTE: se publicará como VA00N.zip | — |
+| `exporting` | EXPORTANDO VA00N.zip… | — |
+| `exported` | EXPORTADA Y VERIFICADA (SHA-256): VA00N.zip | ABRIR UBICACIÓN, COMPARTIR |
+| `failed` | ERROR DE EXPORTACIÓN: motivo | REINTENTAR |
+
+- `exported` solo se informa si el journal dice exportado **y** el SHA-256 leído de la copia publicada (`dest_sha`) es
+  el del original; si no, la fase es `failed` con `verify_mismatch`.
+- Nombre público y ruta (`Download/FPS/visual_audit/VA00N.zip`) salen del servicio (`describe_origin`), no del nombre largo
+  del ZIP. Las rutas privadas (`/data/data/...`, `user://`) solo aparecen en «DETALLES TÉCNICOS», plegado por defecto.
+- ABRIR UBICACIÓN: `Intent.ACTION_VIEW` sobre la URI de documento de la carpeta (`vnd.android.document/directory`) y, si
+  ningún gestor la resuelve, la pantalla de Descargas del sistema (`ACTION_VIEW_DOWNLOADS`). Sin permisos. **No validado en
+  dispositivo**: la autoprueba lista qué intents resuelve el teléfono y el botón es la prueba real. Android 11+ puede
+  ocultar el gestor a `resolveActivity`; en ese caso se envía igualmente y la nota mantiene la ruta textual visible.
+- El menú respeta el área segura (`SafeArea`) con margen de 16 px y se escala uniformemente (mínimo 0,55) si no cabe. Los
+  controles táctiles de combate se ocultan mientras el menú está abierto y se restauran al reanudar.
+- Pruebas: `tests/diagnostic_export_tests.gd` (`_t_phases_and_signals`, `_t_pause_card`, `_t_pause_layout`,
+  `_t_mobile_controls_during_pause`). Validan lógica y geometría en headless; **no** sustituyen la comprobación física.

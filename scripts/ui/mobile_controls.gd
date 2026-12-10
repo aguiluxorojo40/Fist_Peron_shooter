@@ -20,6 +20,9 @@ var _touches: Dictionary = {}
 var _joystick_finger := -1
 var _joystick_vector := Vector2.ZERO
 var _player: PlayerController
+## True while the pause menu hides the combat controls; `_visible_before_pause` restores the previous state on resume.
+var _hidden_by_pause := false
+var _visible_before_pause := false
 
 
 func _ready() -> void:
@@ -78,9 +81,18 @@ func _notification(what: int) -> void:
 			_release_all_actions()
 
 
+## While the pause menu is open the combat controls are hidden (they used to stay drawn under the menu) and inert:
+## `_input` / `_unhandled_input` return early when invisible. Resuming restores exactly the previous visibility.
 func _on_gameplay_pause_changed(is_paused: bool) -> void:
 	if is_paused:
 		_release_all_actions()
+		if not _hidden_by_pause:
+			_hidden_by_pause = true
+			_visible_before_pause = visible
+			visible = false
+	elif _hidden_by_pause:
+		_hidden_by_pause = false
+		visible = _visible_before_pause
 
 
 func _get_player() -> PlayerController:
