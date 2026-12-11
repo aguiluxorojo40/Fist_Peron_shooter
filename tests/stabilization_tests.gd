@@ -498,6 +498,12 @@ func _t_source_deleted() -> void:
 
 
 func _t_tools_missing_dirs() -> void:
+	# Publishing the final name fails (a directory is in the way): error returned, no .part left, nothing half-written.
+	var blocked := ProjectSettings.globalize_path("user://ci_stab/rename_blocked/DIAG_blocked.zip")
+	DirAccess.make_dir_recursive_absolute(blocked)
+	var rerr := DiagnosticTools.create_diag_bundle(blocked, "user://ci_stab/none/j.json")
+	_expect(rerr != OK, "a failed final rename is reported as an error")
+	_expect(not FileAccess.file_exists(blocked + ".part"), "and the .part file is removed")
 	var out := "user://ci_stab/bundle_missing/DIAG_x.zip"
 	var err := DiagnosticTools.create_diag_bundle(out, "user://ci_stab/definitely_missing/journal.json")
 	_expect(err == OK and FileAccess.file_exists(out), "bundle with missing optional directories still builds")

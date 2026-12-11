@@ -44,7 +44,10 @@ static func write_zip_atomic(path: String, files: Dictionary) -> int:
 	if err != OK:
 		DirAccess.remove_absolute(part)
 		return err
-	return DirAccess.rename_absolute(part, path)
+	err = DirAccess.rename_absolute(part, path)
+	if err != OK:
+		DirAccess.remove_absolute(part)  # never leave a half-published file behind
+	return err
 
 
 ## A tiny, clearly labelled private audit ZIP (no rendering involved) used to prove that an update-over install keeps

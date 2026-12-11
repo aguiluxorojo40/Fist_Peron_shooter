@@ -30,7 +30,7 @@ MUTATIONS = [
     ("partial_zip_counts_as_complete", "scripts/diagnostics/export/diagnostic_tools.gd", '	out["audit_complete"] = has_all and not bool(out["synthetic"])', '	out["audit_complete"] = bool(out["zip_valid"])', "stab"),
     ("synthetic_not_flagged", "scripts/diagnostics/export/diagnostic_tools.gd", '				out["synthetic"] = true', '				out["synthetic"] = false', "stab"),
     ("corrupt_journal_not_flagged", "scripts/diagnostics/export/export_journal.gd", "		load_corrupt = true\n", "", "stab"),
-    ("zip_write_unchecked", "scripts/diagnostics/export/diagnostic_tools.gd", "	err = zip.close()\n	if err != OK:\n		DirAccess.remove_absolute(part)\n		return err\n	return DirAccess.rename_absolute(part, path)", "	zip.close()\n	return DirAccess.rename_absolute(part, path)", "stab"),
+    ("zip_write_unchecked", "scripts/diagnostics/export/diagnostic_tools.gd", "	err = DirAccess.rename_absolute(part, path)\n	if err != OK:\n		DirAccess.remove_absolute(part)  # never leave a half-published file behind\n	return err", "	err = DirAccess.rename_absolute(part, path)\n	if err != OK:\n		DirAccess.remove_absolute(part)\n	return OK", "stab"),
     ("disabled_without_reason", "scripts/ui/diagnostics_panel.gd", 'return {"enabled": false, "reason": "No hay exportaciones fallidas que reintentar."}', 'return {"enabled": false, "reason": ""}', "nav"),
     ("ab_tools_always_visible", "scripts/ui/diagnostics_panel.gd", "		if (id == \"ab_make\" or id == \"ab_release\") and not dev_mode:", "		if false:", "export"),
 ]
@@ -65,8 +65,8 @@ def main():
         if re.search(r"Parse Error|Compile Error", out):
             print(f"[BROKEN] {name}: mutation does not compile (not a valid mutation)")
             broken.append(name)
-        elif fails is None or fails > 0:
-            print(f"[KILLED] {name} ({suite}: {fails} failing assertions)")
+        elif fails is None or fails > 0 or "SCRIPT ERROR" in out:
+            print(f"[KILLED] {name} ({suite}: {fails} failing assertions{', script error' if 'SCRIPT ERROR' in out else ''})")
         else:
             print(f"[SURVIVED] {name} ({suite})")
             survivors.append(name)
