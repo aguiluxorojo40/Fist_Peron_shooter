@@ -158,6 +158,7 @@ func run() -> void:
 	await _t_lifecycle()
 	await _t_action_reasons()
 	await _t_navigator_rules()
+	await _t_last_report_ignores_synthetic()
 	_wipe(ProjectSettings.globalize_path(ROOT))
 
 
@@ -571,3 +572,18 @@ func _t_navigator_rules() -> void:
 	for n in nodes.values():
 		n.queue_free()
 	nav.queue_free()
+
+
+func _t_last_report_ignores_synthetic() -> void:
+	var c := _case()
+	var real := _va(c, "2026-12-09_01-00-00", "real")
+	var svc := _svc(c)
+	svc.run_job({"type": "scan", "auto": true})
+	DiagnosticTools.create_ab_test_audit(String(c["va"]), "x")
+	svc.run_job({"type": "scan", "auto": true})
+	var o := await _overlay(svc)
+	var panel := await _pause_and_open_diag_from_paused_full(o)
+	var t: Dictionary = panel._report_target()
+	_expect(not t.is_empty() and not bool(t["synthetic"]) and t["sha"] == DiagnosticCatalog.sha256_file(real), "the 'last audit' is never the synthetic A->B file")
+	await _teardown(o)
+	svc.queue_free()

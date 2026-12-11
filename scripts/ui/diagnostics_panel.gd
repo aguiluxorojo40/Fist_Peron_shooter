@@ -448,6 +448,8 @@ func action_state(id: String) -> Dictionary:
 func _report_target() -> Dictionary:
 	var best := {}
 	for e in service.get_history():
+		if bool(e.get("synthetic", false)):
+			continue  # the synthetic A->B test files are never "the last audit"
 		if String(e["kind"]) == "va" and (best.is_empty() or int(e["number"]) > int(best["number"])):
 			best = e
 	if not _selected_sha.is_empty() and navigator.current == Nav.Screen.FILE_DETAILS:
