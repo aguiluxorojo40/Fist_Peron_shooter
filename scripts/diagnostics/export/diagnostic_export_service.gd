@@ -49,6 +49,8 @@ var journal: ExportJournal
 var build_id := ""
 ## Private directories scanned for exportable originals (never modified).
 var scan_dirs: Array[String] = ["user://visual_audit", "user://logs"]
+## Private working directory for generated diagnostics (bundles/ and snapshots/ below it).
+var work_dir := "user://diagnostics"
 var game_state: Node = null  # injected in the game; null in tests (always allowed to run)
 
 var _mutex := Mutex.new()
@@ -137,6 +139,12 @@ func export_entry(sha: String) -> Dictionary:
 ## the app. Never copies anything.
 func verify_existing() -> Dictionary:
 	return _enqueue({"type": "verify"})
+
+
+## Generators run on the worker (never on the UI thread) and their output is registered and exported in the same task.
+## kind: "bundle" (DIAG ZIP), "snapshot" (runtime.log copy) or "ab_test" (synthetic A->B audit, internal dev mode only).
+func generate(kind: String) -> Dictionary:
+	return _enqueue({"type": "generate", "gen": kind, "op": "generate_" + kind})
 
 
 ## Runs the backend's self test on the worker, serialized with every other job (never concurrent with an export).
@@ -588,6 +596,17 @@ func _run_job(job: Dictionary) -> Dictionary:
 				var c := _candidate_from_path(String(p), "imported")
 				if not c.is_empty():
 					candidates.append(c)
+		"generate":
+			_task_set({"state": T_GENERATING, "current": String(job["gen"]), "done": 0, "total": -1})
+			var made := _generate(String(job["gen"]))
+			if made == "":
+				summary["error"] = "generate_failed"
+				return summary
+			var gc := _candidate_from_path(made, "private")
+			if gc.is_empty():
+				summary["error"] = "generate_failed"
+				return summary
+			candidates.append(gc)
 		"entry":
 			pass
 	_register(candidates, summary)
@@ -600,6 +619,18 @@ func _run_job(job: Dictionary) -> Dictionary:
 		summary["index_error"] = index_error
 	_finalize_run(summary)
 	return summary
+
+
+func _generate(kind: String) -> String:
+	match kind:
+		"bundle":
+			var out := DiagnosticTools.unique_path(work_dir.path_join("bundles"), "DIAG", "zip")
+			return out if DiagnosticTools.create_diag_bundle(out, journal.path) == OK else ""
+		"snapshot":
+			return DiagnosticTools.snapshot_log(work_dir.path_join("snapshots"))
+		"ab_test":
+			return DiagnosticTools.create_ab_test_audit("user://visual_audit", build_id)
+	return ""
 
 
 func _finalize_run(summary: Dictionary) -> void:

@@ -809,6 +809,12 @@ func _test_diagnostic_export() -> void:
 	_assertions += native.assertions
 	_failures += native.failures
 	native.queue_free()
+	var stab: Node = preload("res://tests/stabilization_tests.gd").new()
+	add_child(stab)
+	await stab.run()
+	_assertions += stab.assertions
+	_failures += stab.failures
+	stab.queue_free()
 
 
 func _expect(condition: bool, description: String) -> void:

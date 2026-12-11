@@ -3,66 +3,113 @@ extends RefCounted
 ## Generators for the manual diagnostics: the controlled A->B campaign audit and the full diagnostic bundle.
 
 
+const MAX_BUNDLE_FILE_BYTES := 16 * 1024 * 1024
+static var _uniq := 0
+
+
+## A path in `dir` that does not exist yet: millisecond stamp + a process-wide counter, so two files generated in the
+## same second (or the same millisecond) can never collide or overwrite each other.
+static func unique_path(dir: String, prefix: String, ext: String) -> String:
+	var abs_dir := ProjectSettings.globalize_path(dir)
+	DirAccess.make_dir_recursive_absolute(abs_dir)
+	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
+	while true:
+		_uniq += 1
+		var ms := Time.get_ticks_msec() % 1000
+		var path := abs_dir.path_join("%s_%s-%03d-%02d.%s" % [prefix, stamp, ms, _uniq % 100, ext])
+		if not FileAccess.file_exists(path):
+			return path
+	return ""
+
+
+## Writes a ZIP transactionally: `files` maps in-zip names to PackedByteArray; everything goes to <path>.part, every
+## ZIPPacker result is checked, and only a complete archive is renamed to its final name. Returns an Error code.
+static func write_zip_atomic(path: String, files: Dictionary) -> int:
+	var part := path + ".part"
+	var zip := ZIPPacker.new()
+	var err := zip.open(part)
+	if err != OK:
+		return err
+	for n in files:
+		err = zip.start_file(String(n))
+		if err == OK:
+			err = zip.write_file(files[n] as PackedByteArray)
+		if err == OK:
+			err = zip.close_file()
+		if err != OK:
+			zip.close()
+			DirAccess.remove_absolute(part)
+			return err
+	err = zip.close()
+	if err != OK:
+		DirAccess.remove_absolute(part)
+		return err
+	return DirAccess.rename_absolute(part, path)
+
+
 ## A tiny, clearly labelled private audit ZIP (no rendering involved) used to prove that an update-over install keeps
 ## and then exports private audits. Never mixes with real results: report.json says what it is.
 static func create_ab_test_audit(dir: String, build_id: String) -> String:
-	var abs_dir := ProjectSettings.globalize_path(dir)
-	DirAccess.make_dir_recursive_absolute(abs_dir)
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	var path := abs_dir.path_join("visual_audit_%s.zip" % stamp)
-	var zip := ZIPPacker.new()
-	if zip.open(path) != OK:
-		return ""
+	var path := unique_path(dir, "visual_audit", "zip")
 	var nonce := "%d-%d" % [Time.get_unix_time_from_system(), randi()]
-	zip.start_file("report.json")
-	zip.write_file(JSON.stringify({"controlled_test": true, "purpose": "A->B update-over validation", "created_in_build": build_id, "nonce": nonce, "overall": "N/A (not a real audit)"}, "\t").to_utf8_buffer())
-	zip.close_file()
-	zip.close()
+	var report := {"controlled_test": true, "purpose": "A->B update-over validation", "created_in_build": build_id, "nonce": nonce, "overall": "N/A (not a real audit)"}
+	if write_zip_atomic(path, {"report.json": JSON.stringify(report, "\t").to_utf8_buffer()}) != OK:
+		return ""
 	return path
 
 
-## Logs + settings + saves + journal in one ZIP (kind DIAG). Reads originals, writes only to `out_path`.
+## Logs + settings + saves + journal in one ZIP (kind DIAG). Reads originals, writes only to `out_path` (atomically).
+## Files over MAX_BUNDLE_FILE_BYTES are listed in skipped.txt instead of being loaded whole into memory.
 static func create_diag_bundle(out_path: String, journal_path: String) -> int:
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_path.get_base_dir()))
-	var zip := ZIPPacker.new()
-	var err := zip.open(ProjectSettings.globalize_path(out_path))
-	if err != OK:
-		return err
+	var parent := ProjectSettings.globalize_path(out_path.get_base_dir())
+	var mk := DirAccess.make_dir_recursive_absolute(parent)
+	if mk != OK and not DirAccess.dir_exists_absolute(parent):
+		return mk
+	var files := {}
+	var skipped := PackedStringArray()
 	var sources := {"logs": "user://logs", "saves": "user://saves", "diagnostics": journal_path.get_base_dir()}
 	for folder in sources:
 		if not DirAccess.dir_exists_absolute(sources[folder]):
-			continue  # e.g. user://saves before the first save exists
+			continue  # optional directories may not exist yet
 		for n in DirAccess.get_files_at(sources[folder]):
 			if n.ends_with(".tmp") or n.ends_with(".part"):
 				continue
-			zip.start_file("%s/%s" % [folder, n])
-			zip.write_file(FileAccess.get_file_as_bytes(String(sources[folder]).path_join(n)))
-			zip.close_file()
+			var src: String = String(sources[folder]).path_join(n)
+			var f := FileAccess.open(src, FileAccess.READ)
+			if f == null:
+				skipped.append("%s (open error %s)" % [src, error_string(FileAccess.get_open_error())])
+				continue
+			if f.get_length() > MAX_BUNDLE_FILE_BYTES:
+				skipped.append("%s (%d bytes > limit)" % [src, f.get_length()])
+				continue
+			files["%s/%s" % [folder, n]] = f.get_buffer(f.get_length())
 	if FileAccess.file_exists("user://settings.cfg"):
-		zip.start_file("settings.cfg")
-		zip.write_file(FileAccess.get_file_as_bytes("user://settings.cfg"))
-		zip.close_file()
-	zip.start_file("device.json")
-	zip.write_file(JSON.stringify({"os": OS.get_name(), "model": OS.get_model_name(), "godot": Engine.get_version_info()["string"],
-		"data_dir": OS.get_user_data_dir(), "created": Time.get_datetime_string_from_system()}, "\t").to_utf8_buffer())
-	zip.close_file()
-	zip.close()
-	return OK
+		files["settings.cfg"] = FileAccess.get_file_as_bytes("user://settings.cfg")
+	files["device.json"] = JSON.stringify({"os": OS.get_name(), "model": OS.get_model_name(), "godot": Engine.get_version_info()["string"],
+		"created": Time.get_datetime_string_from_system()}, "\t").to_utf8_buffer()
+	if not skipped.is_empty():
+		files["skipped.txt"] = "\n".join(skipped).to_utf8_buffer()
+	return write_zip_atomic(ProjectSettings.globalize_path(out_path), files)
 
 
-## Snapshot of the live runtime.log (it keeps growing, so the automatic scan skips it).
+## Snapshot of the live runtime.log (it keeps growing, so the automatic scan skips it). "" on any failure.
 static func snapshot_log(dir: String) -> String:
 	if not FileAccess.file_exists("user://logs/runtime.log"):
 		return ""
-	var abs_dir := ProjectSettings.globalize_path(dir)
-	DirAccess.make_dir_recursive_absolute(abs_dir)
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	var path := abs_dir.path_join("runtime_%s.log" % stamp)
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
+	var path := unique_path(dir, "runtime", "log")
+	var src := FileAccess.open("user://logs/runtime.log", FileAccess.READ)
+	if src == null:
 		return ""
-	f.store_buffer(FileAccess.get_file_as_bytes("user://logs/runtime.log"))
-	f.close()
+	var part := path + ".part"
+	var dst := FileAccess.open(part, FileAccess.WRITE)
+	if dst == null:
+		return ""
+	while src.get_position() < src.get_length():
+		dst.store_buffer(src.get_buffer(1 << 20))
+	dst.close()
+	if DirAccess.rename_absolute(part, path) != OK:
+		DirAccess.remove_absolute(part)
+		return ""
 	return path
 
 
