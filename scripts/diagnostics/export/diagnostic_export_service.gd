@@ -9,6 +9,25 @@ signal job_finished(summary: Dictionary)
 ## One diagnostic file changed phase (registered, exporting, exported, failed). `info` is describe_entry(sha).
 ## Always emitted on the main thread, so UI code can react to it directly.
 signal entry_updated(sha: String, info: Dictionary)
+## The observable state of the current/last task changed. Always emitted on the main thread; the state comes from the
+## worker itself (never from UI timers). See task_snapshot() for the fields.
+signal task_updated(task: Dictionary)
+
+## Task states (one task = one queued job).
+const T_IDLE := "IDLE"
+const T_QUEUED := "QUEUED"
+const T_SCANNING := "SCANNING"
+const T_GENERATING := "GENERATING"
+const T_HASHING := "HASHING"
+const T_COPYING := "COPYING"
+const T_VERIFYING := "VERIFYING"
+const T_INDEXING := "INDEXING"
+const T_COMPLETED := "COMPLETED"
+const T_PARTIAL := "PARTIAL_SUCCESS"
+const T_FAILED := "FAILED"
+const T_CANCELLING := "CANCELLING"
+const T_CANCELLED := "CANCELLED"
+const TERMINAL_STATES := [T_COMPLETED, T_PARTIAL, T_FAILED, T_CANCELLED]
 
 ## Phases shown to the player for one diagnostic file. "exported" is only reported once the published copy has been
 ## read back and its SHA-256 equals the original's (see describe_entry).
@@ -33,6 +52,15 @@ var scan_dirs: Array[String] = ["user://visual_audit", "user://logs"]
 var game_state: Node = null  # injected in the game; null in tests (always allowed to run)
 
 var _mutex := Mutex.new()
+var _io_mutex := Mutex.new()  # serializes journal file writes; never held together with _mutex
+var _persist_seq := 0
+var _persisted_seq := 0
+## Last journal persistence error (OK = 0). Surfaced to the UI instead of being ignored.
+var journal_error := 0
+var _task_seq := 0
+var _task := {}
+var _running_key := ""
+var _exit := false
 var _thread: Thread
 var _queue: Array[Dictionary] = []
 var _cancel := false
@@ -52,7 +80,7 @@ func setup(p_backend: ExportBackend, journal_path: String, p_build_id: String) -
 	var hold := String(journal.data.get("hold_build", ""))
 	if hold != "" and hold != build_id:
 		journal.data["hold_build"] = ""  # a different build ignores the pause and recovers everything
-	journal.save()
+	_persist()
 
 
 ## Game wiring: start background recovery as soon as gameplay is not running.
@@ -72,53 +100,75 @@ func _gameplay_active() -> bool:
 
 # --- public API (main thread) ---------------------------------------------------------------------------
 
-func request_scan() -> void:
-	_enqueue({"type": "scan", "auto": true})
+func request_scan() -> Dictionary:
+	return _enqueue({"type": "scan", "auto": true})
 
 
-func notify_new_file(path: String) -> void:
-	_enqueue({"type": "scan", "auto": true, "hint": path})
+func notify_new_file(path: String) -> Dictionary:
+	return _enqueue({"type": "scan", "auto": true, "hint": path})
 
 
 ## Manual "export all": rescans and also retries failed entries regardless of the automatic attempt limit.
-func export_all() -> void:
-	_enqueue({"type": "scan", "auto": false, "force": true})
+## Every enqueuing call returns {"accepted": bool, "task_id": int, "reason": ""}: a request identical to one that is
+## already queued or running is NOT queued again (reason "duplicate_queued" / "duplicate_running", task_id of the
+## existing task), so repeated presses can never pile up duplicate jobs.
+func export_all() -> Dictionary:
+	return _enqueue({"type": "scan", "op": "export_all", "auto": false, "force": true})
 
 
-func retry_failed() -> void:
-	_enqueue({"type": "scan", "auto": false, "force": true})
+## Like export_all but the intent is "only entries that failed" (journal-driven, same worker pass).
+func retry_failed() -> Dictionary:
+	return _enqueue({"type": "scan", "op": "retry_failed", "auto": false, "force": true})
 
 
-func import_paths(paths: Array) -> void:
-	_enqueue({"type": "import", "paths": paths.duplicate()})
+func import_paths(paths: Array) -> Dictionary:
+	return _enqueue({"type": "import", "paths": paths.duplicate()})
 
 
-func import_directory(abs_dir: String) -> void:
-	_enqueue({"type": "import", "paths": _collect_files(abs_dir, true)})
+func import_directory(abs_dir: String) -> Dictionary:
+	return _enqueue({"type": "import", "op": "import_dir", "dir": abs_dir})
 
 
-func export_entry(sha: String) -> void:
-	_enqueue({"type": "entry", "sha": sha})
+func export_entry(sha: String) -> Dictionary:
+	return _enqueue({"type": "entry", "sha": sha})
+
+
+## Re-reads every published file and compares its SHA-256 with the journal: detects files deleted or modified outside
+## the app. Never copies anything.
+func verify_existing() -> Dictionary:
+	return _enqueue({"type": "verify"})
+
+
+## Runs the backend's self test on the worker, serialized with every other job (never concurrent with an export).
+func run_selftest() -> Dictionary:
+	return _enqueue({"type": "selftest"})
 
 
 func cancel() -> void:
 	_mutex.lock()
+	var had_queue := not _queue.is_empty()
 	_queue.clear()
 	_cancel = true
+	var running := _busy
 	_mutex.unlock()
 	if backend != null:
 		backend.request_cancel()  # a native copy in progress polls its own flag
+	if running:
+		_task_set({"state": T_CANCELLING})
+	elif had_queue and not _task.is_empty() and String(_task["state"]) == T_QUEUED:
+		_task_set({"state": T_CANCELLED})
+	changed.emit()
 
 
 func is_busy() -> bool:
-	return _busy or not _queue.is_empty()
+	return _busy or not _queue.is_empty() or _thread != null
 
 
 func set_hold(enabled: bool) -> void:
 	_mutex.lock()
 	journal.data["hold_build"] = build_id if enabled else ""
-	journal.save()
 	_mutex.unlock()
+	_persist()
 	changed.emit()
 
 
@@ -146,6 +196,8 @@ func get_status() -> Dictionary:
 	s["build"] = build_id
 	s["last_run"] = journal.data.get("last_run", {}).duplicate()
 	s["builds"] = (journal.data["builds"] as Array).duplicate()
+	s["journal_error"] = journal_error
+	s["journal_corrupt"] = journal.load_corrupt
 	s["backend"] = backend.backend_name()
 	_mutex.unlock()
 	return s
@@ -203,7 +255,32 @@ func describe_entry(sha: String) -> Dictionary:
 	return {"sha": sha, "phase": phase, "kind": kind, "name": String(e["name"]), "dir": dir, "public_dir": "Download/" + dir,
 		"public_path": "Download/%s/%s" % [dir, e["name"]], "error": error, "size": int(e.get("size", 0)),
 		"private_path": String(e.get("origin", "")), "original_name": String(e.get("original_name", "")),
-		"attempts": int(e.get("attempts", 0)), "backend": backend.backend_name() if backend != null else "none", "build": String(e.get("build", ""))}
+		"attempts": int(e.get("attempts", 0)), "backend": backend.backend_name() if backend != null else "none", "build": String(e.get("build", "")),
+		"exporter_build": String(e.get("build", "")), "exporter_device": String(e.get("exporter_device", "")), "synthetic": bool(e.get("synthetic", false)),
+		"origin_build": String(e.get("origin_build", "")), "origin_device": String(e.get("origin_device", "")), "graphics": String(e.get("graphics", "")),
+		"result": String(e.get("result", "")), "session": String(e.get("session", "")), "audit_complete": bool(e.get("audit_complete", false)),
+		"zip_valid": bool(e.get("zip_valid", false)), "number": int(e.get("number", 0)), "exported_at": String(e.get("exported_at", "")),
+		"timestamp": int(e.get("timestamp", 0)), "source": String(e.get("source", "")), "adopted": bool(e.get("adopted", false))}
+
+
+## Clipboard text for one diagnostic: `base` plus where the file is. The PUBLIC path only when the export is confirmed
+## (published and verified); otherwise it says the export is pending/failed. The private path is never included.
+static func clipboard_report(base: String, info: Dictionary) -> String:
+	var line := ""
+	match String(info.get("phase", "")):
+		PHASE_EXPORTED:
+			line = "Archivo: %s (SHA-256 verificado)" % String(info.get("public_path", ""))
+		PHASE_FAILED:
+			line = "Exportación NO confirmada: falló (%s). El archivo sigue guardado en el dispositivo; reintenta desde Diagnóstico → Archivos." % String(info.get("error", ""))
+		PHASE_EXPORTING:
+			line = "Exportación en curso: aún no hay ruta pública confirmada."
+		PHASE_UNAVAILABLE:
+			line = "Exportación no disponible en esta plataforma: no hay ruta pública."
+		_:
+			line = "Exportación pendiente: aún no hay ruta pública confirmada."
+	if bool(info.get("synthetic", false)):
+		line += "\nOJO: archivo SINTÉTICO de prueba A→B, no es una auditoría real."
+	return "%s\n%s" % [base, line]
 
 
 ## Same as describe_entry for the journal entry created from a given audit file (matched by file name, because the
@@ -212,14 +289,26 @@ func describe_entry(sha: String) -> Dictionary:
 func describe_origin(path: String) -> Dictionary:
 	var file := path.get_file()
 	var found := ""
+	var ambiguous := false
+	var exact := false
 	if journal != null:
 		_mutex.lock()
 		for sha in journal.entries():
 			var e: Dictionary = journal.entries()[sha]
-			if String(e.get("original_name", "")) == file or String(e.get("origin", "")).get_file() == file:
+			var origin := String(e.get("origin", ""))
+			var same_path := origin == path or (origin.begins_with("user://") and ProjectSettings.globalize_path(origin) == path)
+			if same_path:
 				found = String(sha)
+				exact = true
 				break
+			if origin.get_file() == file or String(e.get("original_name", "")) == file:
+				if found == "":
+					found = String(sha)
+				else:
+					ambiguous = true
 		_mutex.unlock()
+		if ambiguous and not exact:
+			found = ""  # same file name from several origins and none matches this path: do not guess
 	if found != "":
 		return describe_entry(found)
 	var cls := DiagnosticCatalog.classify_source(file)
@@ -256,22 +345,129 @@ func wait_idle() -> void:
 
 # --- queue / worker ---------------------------------------------------------------------------------------
 
-func _enqueue(job: Dictionary) -> void:
+static func _job_key(job: Dictionary) -> String:
+	var k := {}
+	for f in ["type", "auto", "force", "sha", "hint", "dir", "op"]:
+		if job.has(f):
+			k[f] = job[f]
+	if job.has("paths"):
+		k["paths"] = job["paths"]
+	return JSON.stringify(k, "", true)
+
+
+func _enqueue(job: Dictionary) -> Dictionary:
+	if _exit:
+		return {"accepted": false, "task_id": 0, "reason": "closing"}
+	var key := _job_key(job)
 	_mutex.lock()
+	for q in _queue:
+		if String(q["key"]) == key:
+			var qid := int(q["id"])
+			_mutex.unlock()
+			return {"accepted": false, "task_id": qid, "reason": "duplicate_queued"}
+	if _busy and _running_key == key:
+		var rid := int(_task.get("id", 0))
+		_mutex.unlock()
+		return {"accepted": false, "task_id": rid, "reason": "duplicate_running"}
+	_task_seq += 1
+	job["id"] = _task_seq
+	job["key"] = key
 	_queue.append(job)
 	_mutex.unlock()
+	_task_set({"id": job["id"], "op": _op_name(job), "state": T_QUEUED, "current": "", "done": 0, "total": -1,
+		"remaining": -1, "bytes_done": -1, "bytes_total": -1, "verification": "", "error": "", "recovery": "", "summary": {}}, true)
+	changed.emit()
 	_pump()
+	return {"accepted": true, "task_id": int(job["id"]), "reason": ""}
+
+
+static func _op_name(job: Dictionary) -> String:
+	if job.has("op"):
+		return String(job["op"])
+	match String(job["type"]):
+		"scan": return "scan_auto" if bool(job.get("auto", false)) else "export_all"
+		"entry": return "export_selected"
+		"import": return "import"
+		"verify": return "verify_existing"
+		"selftest": return "selftest"
+	return String(job["type"])
+
+
+## Copy of the current/last task: {id, op, state, current, done, total, remaining, bytes_done, bytes_total (-1 =
+## unknown: the UI must then show an indeterminate bar), verification, error, recovery, summary}.
+func task_snapshot() -> Dictionary:
+	_mutex.lock()
+	var t := _task.duplicate(true)
+	_mutex.unlock()
+	if t.is_empty():
+		t = {"id": 0, "op": "", "state": T_IDLE, "current": "", "done": 0, "total": -1, "remaining": -1, "bytes_done": -1,
+			"bytes_total": -1, "verification": "", "error": "", "recovery": "", "summary": {}}
+	return t
+
+
+## Thread-safe. `reset` replaces the task (a new one was queued); otherwise the fields are merged into the current one.
+func _task_set(fields: Dictionary, reset := false) -> void:
+	_mutex.lock()
+	if reset:
+		_task = fields.duplicate(true)
+	else:
+		for k in fields:
+			_task[k] = fields[k]
+		if _task.is_empty():
+			_task = fields.duplicate(true)
+		if fields.has("total") or fields.has("done"):
+			var total := int(_task.get("total", -1))
+			_task["remaining"] = maxi(total - int(_task.get("done", 0)), 0) if total >= 0 else -1
+	var copy := _task.duplicate(true)
+	_mutex.unlock()
+	call_deferred("_emit_task", copy)
+
+
+func _emit_task(t: Dictionary) -> void:
+	task_updated.emit(t)
+	changed.emit()
+
+
+## Every write of the journal goes through here: the text is snapshotted under the data lock, the file is written under
+## a separate I/O lock, so the UI thread (get_status/get_history) never waits for storage. A failure is recorded in
+## `journal_error` and shown to the user; a stale snapshot never overwrites a newer one.
+func _persist() -> int:
+	_mutex.lock()
+	_persist_seq += 1
+	var seq := _persist_seq
+	var text := journal.serialize()
+	_mutex.unlock()
+	_io_mutex.lock()
+	var err := OK
+	if seq > _persisted_seq:
+		err = journal.write_text(text)
+		if err == OK:
+			_persisted_seq = seq
+	_io_mutex.unlock()
+	_mutex.lock()
+	journal_error = err
+	_mutex.unlock()
+	return err
 
 
 func _pump() -> void:
-	if not is_inside_tree() or _gameplay_active():
+	if _exit or not is_inside_tree() or _gameplay_active():
 		return
 	_mutex.lock()
 	if _thread == null and not _queue.is_empty():
 		_busy = true
 		_cancel = false
-		_thread = Thread.new()
-		_thread.start(_worker, Thread.PRIORITY_LOW)
+		var t := Thread.new()
+		var err := t.start(_worker, Thread.PRIORITY_LOW)
+		if err == OK:
+			_thread = t
+		else:
+			# The worker never started: nothing may stay "busy" and no queued job may wait forever in silence.
+			_busy = false
+			_queue.clear()
+			_mutex.unlock()
+			_task_set({"state": T_FAILED, "error": "thread_start", "recovery": "retry_later"})
+			return
 	_mutex.unlock()
 
 
@@ -280,13 +476,43 @@ func _worker() -> void:
 		_mutex.lock()
 		if _queue.is_empty() or _gameplay_active():
 			_busy = false
+			_running_key = ""
 			_mutex.unlock()
 			break
 		var job: Dictionary = _queue.pop_front()
+		_running_key = String(job.get("key", ""))
 		_mutex.unlock()
+		_task_set({"id": job.get("id", 0), "op": _op_name(job), "state": T_SCANNING, "current": "", "done": 0, "total": -1,
+			"verification": "", "error": "", "recovery": ""})
 		var summary := _run_job(job)
+		_finish_task(summary)
 		call_deferred("_emit_finished", summary)
 	call_deferred("_reap")
+
+
+func _finish_task(summary: Dictionary) -> void:
+	var err := String(summary.get("error", ""))
+	var index_err := String(summary.get("index_error", ""))
+	var bad := int(summary.get("failed", 0)) + int(summary.get("missing", 0)) + int(summary.get("modified", 0))
+	var good := int(summary.get("exported", 0)) + int(summary.get("verified", 0)) + int(summary.get("adopted", 0))
+	var state := T_COMPLETED
+	if _cancel:
+		state = T_CANCELLED
+	elif err == "unavailable" or (err != "" and good == 0):
+		state = T_FAILED
+	elif err != "" or bad > 0 or index_err != "":
+		state = T_PARTIAL if good > 0 or (bad == 0 and index_err != "") else T_FAILED
+	var recovery := ""
+	var shown := err if err != "" else index_err
+	match shown:
+		"no_space": recovery = "free_space_then_retry"
+		"unavailable": recovery = "none"
+		"", "cancelled": recovery = ""
+		_: recovery = "retry"
+	if bad > 0 and recovery == "":
+		recovery = "retry"
+	_task_set({"state": state, "error": shown, "recovery": recovery, "current": "", "summary": summary.duplicate(),
+		"verification": String(summary.get("verification", ""))})
 
 
 func _emit_finished(summary: Dictionary) -> void:
@@ -306,8 +532,24 @@ func _reap() -> void:
 		_thread = null
 		var again := not _queue.is_empty()
 		_mutex.unlock()
+		changed.emit()
 		if again:
 			_pump()
+
+
+## Never leaves a worker thread running against a freed node: cancel, then join.
+func _exit_tree() -> void:
+	_exit = true
+	_mutex.lock()
+	_queue.clear()
+	_cancel = true
+	var t := _thread
+	_mutex.unlock()
+	if backend != null:
+		backend.request_cancel()
+	if t != null:
+		t.wait_to_finish()
+		_thread = null
 
 
 ## Synchronous entry used by the worker (and directly by tests that need determinism).
@@ -323,15 +565,26 @@ func _run_job(job: Dictionary) -> Dictionary:
 	if job["type"] == "scan" and bool(job.get("auto", false)) and is_held():
 		summary["held"] = true
 		return summary
+	if String(job["type"]) == "selftest":
+		return _run_selftest_job(summary)
 	backend.cleanup_pending()
+	_task_set({"state": T_SCANNING, "current": "", "done": 0, "total": -1})
 	_migrate_journal(summary)
 	_sync_counters_with_public()
+	if String(job["type"]) == "verify":
+		_verify_existing(summary)
+		var ie := _write_public_index()
+		if ie != "":
+			summary["index_error"] = ie
+		_finalize_run(summary)
+		return summary
 	var candidates: Array = []
 	match String(job["type"]):
 		"scan":
 			candidates = _scan_private()
 		"import":
-			for p in job["paths"]:
+			var paths: Array = job["paths"] if job.has("paths") else _collect_files(String(job.get("dir", "")), true)
+			for p in paths:
 				var c := _candidate_from_path(String(p), "imported")
 				if not c.is_empty():
 					candidates.append(c)
@@ -339,15 +592,93 @@ func _run_job(job: Dictionary) -> Dictionary:
 			pass
 	_register(candidates, summary)
 	var force := bool(job.get("force", false)) or String(job["type"]) != "scan"
-	_export_pending(summary, force, String(job.get("sha", "")))
+	_export_pending(summary, force, String(job.get("sha", "")), String(job.get("op", "")) == "retry_failed")
+	if not _cancel:
+		_task_set({"state": T_INDEXING, "current": DiagnosticCatalog.INDEX_NAME, "done": 0, "total": -1})
 	var index_error := _write_public_index()
 	if index_error != "":
 		summary["index_error"] = index_error
+	_finalize_run(summary)
+	return summary
+
+
+func _finalize_run(summary: Dictionary) -> void:
 	_mutex.lock()
 	journal.data["last_run"] = {"at": Time.get_datetime_string_from_system(), "summary": summary.duplicate()}
-	journal.save()
 	_mutex.unlock()
+	var err := _persist()
+	if err != OK:
+		summary["journal_error"] = error_string(err)
+
+
+## Backend self test as a normal job (serialized with exports; one at a time; joined with the worker on exit).
+func _run_selftest_job(summary: Dictionary) -> Dictionary:
+	_task_set({"state": T_VERIFYING, "current": "selftest", "done": 0, "total": -1})
+	if not backend.has_method("selftest"):
+		summary["error"] = "unsupported"
+		return summary
+	var r: Dictionary = backend.selftest()
+	var all_ok := true
+	for k in r:
+		if r[k] is Dictionary and not bool((r[k] as Dictionary).get("ok", false)):
+			all_ok = false
+	summary["selftest"] = r
+	summary["verification"] = "ok" if all_ok else "failed"
+	if not all_ok:
+		summary["failed"] = 1
+	LogService.info("diagnostic_export.selftest", {"all_ok": all_ok, "results": r})
 	return summary
+
+
+## Re-reads every published file of every "exported" entry. Missing or different content is reported (not hidden) and
+## the entry leaves the "exported" state, so the UI can offer a retry; storage errors are "unverifiable", not verdicts.
+func _verify_existing(summary: Dictionary) -> void:
+	summary["verified"] = 0
+	summary["missing"] = 0
+	summary["modified"] = 0
+	summary["unverifiable"] = 0
+	_mutex.lock()
+	var shas: Array = []
+	for sha in journal.entries():
+		if String((journal.entries()[sha] as Dictionary).get("state", "")) == ExportJournal.STATE_EXPORTED:
+			shas.append(sha)
+	_mutex.unlock()
+	shas.sort_custom(func(a, b): return _entry_key(a) < _entry_key(b))
+	var done := 0
+	for sha in shas:
+		if _cancel:
+			return
+		_mutex.lock()
+		var e: Dictionary = journal.entry(String(sha)).duplicate()
+		_mutex.unlock()
+		_task_set({"state": T_VERIFYING, "current": String(e.get("name", "")), "done": done, "total": shas.size()})
+		var r := backend.read_public_sha_ex(DiagnosticCatalog.rel_dir(String(e["kind"])), String(e["name"]))
+		var code := String(r.get("error", ""))
+		if bool(r.get("ok", false)) and String(r.get("sha256", "")) == String(sha):
+			summary["verified"] += 1
+		elif bool(r.get("ok", false)):
+			summary["modified"] += 1
+			_demote(String(sha), "public_modified")
+		elif code == "not_found":
+			summary["missing"] += 1
+			_demote(String(sha), "public_missing")
+		else:
+			summary["unverifiable"] += 1
+		done += 1
+	_task_set({"done": done, "total": shas.size()})
+	summary["verification"] = "ok" if int(summary["missing"]) + int(summary["modified"]) + int(summary["unverifiable"]) == 0 else "problems"
+
+
+func _demote(sha: String, error: String) -> void:
+	_mutex.lock()
+	var cur: Dictionary = journal.entry(sha)
+	if not cur.is_empty():
+		cur["state"] = ExportJournal.STATE_FAILED
+		cur["error"] = error
+		cur["attempts"] = 0
+		cur.erase("dest_sha")
+	_mutex.unlock()
+	_notify_entry(sha)
 
 
 func _scan_private() -> Array:
@@ -394,23 +725,35 @@ func _candidate_from_path(path: String, source: String) -> Dictionary:
 ## Phase A: hash every candidate, drop duplicates, assign identifiers chronologically and journal them BEFORE copying.
 func _register(candidates: Array, summary: Dictionary) -> void:
 	candidates.sort_custom(func(a, b): return [int(a["timestamp"]), String(a["name"])] < [int(b["timestamp"]), String(b["name"])])
+	var done := 0
 	for c in candidates:
 		if _cancel:
 			return
+		_task_set({"state": T_HASHING, "current": String(c["name"]), "done": done, "total": candidates.size()})
+		done += 1
 		var sha := DiagnosticCatalog.sha256_file(String(c["path"]), func(): return _cancel)
 		if sha == "":
 			summary["failed"] += 1
 			continue
 		_mutex.lock()
+		var known := journal.has_entry(sha)
+		_mutex.unlock()
+		if known:
+			summary["duplicates"] += 1
+			continue
+		# Backend I/O happens BEFORE taking the lock, so the UI thread never waits for storage.
+		var kind := String(c["kind"])
+		var size := _file_size(String(c["path"]))
+		var pub := _find_public_duplicate(kind, sha, size)
+		_mutex.lock()
 		if journal.has_entry(sha):
 			summary["duplicates"] += 1
 			_mutex.unlock()
 			continue
-		var kind := String(c["kind"])
-		var pub := _find_public_duplicate(kind, sha, _file_size(String(c["path"])))
 		var entry := {"kind": kind, "original_name": c["name"], "origin": c["path"], "timestamp": c["timestamp"],
 			"source": c["source"], "state": ExportJournal.STATE_PENDING, "attempts": 0, "error": "",
-			"size": _file_size(String(c["path"])), "build": build_id, "adopted": false}
+			"size": size, "build": build_id, "adopted": false, "registered_at": Time.get_datetime_string_from_system(),
+			"exporter_device": OS.get_model_name(), "synthetic": false}
 		var parsed := DiagnosticCatalog.parse_public_name(String(c["name"]))
 		if not pub.is_empty():
 			# The same bytes are already published (journal lost, or a crash between publishing and journaling).
@@ -434,13 +777,16 @@ func _register(candidates: Array, summary: Dictionary) -> void:
 		else:
 			entry["number"] = journal.next_number(kind)
 			entry["name"] = DiagnosticCatalog.display_name(kind, int(entry["number"]))
+		var prov := DiagnosticTools.provenance_for(String(c["path"]), kind)
+		for k in prov:
+			entry[k] = prov[k]
 		journal.entries()[sha] = entry
 		if String(c["source"]) == "private":
 			summary["recovered"] += 1
 		else:
 			summary["imported"] += 1
-		journal.save()
 		_mutex.unlock()
+		_persist()
 		_notify_entry(sha)
 
 
@@ -461,7 +807,7 @@ func _file_size(path: String) -> int:
 
 
 ## Phase B: publish each pending (and, when forced, failed) entry. Originals are only ever read.
-func _export_pending(summary: Dictionary, force: bool, only_sha: String) -> void:
+func _export_pending(summary: Dictionary, force: bool, only_sha: String, failed_only := false) -> void:
 	var shas: Array = []
 	_mutex.lock()
 	for sha in journal.entries():
@@ -469,20 +815,27 @@ func _export_pending(summary: Dictionary, force: bool, only_sha: String) -> void
 		if only_sha != "" and sha != only_sha:
 			continue
 		var st := String(e["state"])
-		if st == ExportJournal.STATE_PENDING or (st == ExportJournal.STATE_FAILED and (force or int(e["attempts"]) < MAX_AUTO_ATTEMPTS)):
+		if st == ExportJournal.STATE_PENDING and not failed_only:
+			shas.append(sha)
+		elif st == ExportJournal.STATE_FAILED and (force or int(e["attempts"]) < MAX_AUTO_ATTEMPTS):
 			shas.append(sha)
 		elif only_sha != "" and st == ExportJournal.STATE_EXPORTED:
 			shas.append(sha)  # explicit re-export request: verify that the public file is still there
 	_mutex.unlock()
 	shas.sort_custom(func(a, b): return _entry_key(a) < _entry_key(b))
+	var done := 0
 	for sha in shas:
 		if _cancel or _gameplay_active():
 			return
 		_mutex.lock()
 		_exporting_sha = String(sha)
+		var nm := String((journal.entry(String(sha)) as Dictionary).get("name", ""))
 		_mutex.unlock()
+		_task_set({"state": T_COPYING, "current": nm, "done": done, "total": shas.size()})
+		done += 1
 		_notify_entry(String(sha))
 		var result := _export_one(String(sha))
+		_task_set({"done": done, "total": shas.size()})
 		_mutex.lock()
 		_exporting_sha = ""
 		_mutex.unlock()
@@ -522,6 +875,7 @@ func _export_one(sha: String) -> String:
 		if bool(r.get("ok", false)):
 			# "ok" alone is never enough: the backend must report the SHA-256 it read back, and it must be ours.
 			var got := String(r.get("sha256", ""))
+			_task_set({"state": T_VERIFYING, "verification": "ok" if got == sha else "mismatch"})
 			if got != sha:
 				return _mark(sha, ExportJournal.STATE_FAILED, "verify_failed", e)
 			return _mark(sha, ExportJournal.STATE_EXPORTED, "", e, got)
@@ -534,8 +888,8 @@ func _export_one(sha: String) -> String:
 			e["name"] = DiagnosticCatalog.display_name(kind, int(e["number"]))
 			journal.entry(sha)["number"] = e["number"]
 			journal.entry(sha)["name"] = e["name"]
-			journal.save()
 			_mutex.unlock()
+			_persist()
 			continue
 		if code == "cancelled":
 			return "cancelled"
@@ -554,8 +908,8 @@ func _mark(sha: String, state: String, error: String, _e: Dictionary, dest_sha :
 		cur["exported_at"] = Time.get_datetime_string_from_system()
 	else:
 		cur["attempts"] = int(cur["attempts"]) + 1
-	journal.save()
 	_mutex.unlock()
+	_persist()
 	return "exported" if state == ExportJournal.STATE_EXPORTED else (error if error != "" else "failed")
 
 
@@ -640,12 +994,12 @@ func _migrate_journal(summary: Dictionary) -> void:
 			_notify_entry(String(sha))
 		else:
 			complete = false  # storage error: not a verdict, try again on the next run
+	_mutex.lock()
 	if complete:
 		journal.data["backend_gen"] = BACKEND_GEN
-	summary["reverified_demoted"] = demoted
-	_mutex.lock()
-	journal.save()
 	_mutex.unlock()
+	summary["reverified_demoted"] = demoted
+	_persist()
 
 
 func _write_public_index() -> String:
