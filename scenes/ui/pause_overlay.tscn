@@ -28,25 +28,25 @@ theme_override_constants/separation = 8
 [node name="Title" type="Label" parent="Center/Panel"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 40
-text = "PAUSED"
+text = "PAUSA"
 horizontal_alignment = 1
 
 [node name="Resume" type="Button" parent="Center/Panel"]
 custom_minimum_size = Vector2(320, 96)
 layout_mode = 2
 theme_override_font_sizes/font_size = 32
-text = "RESUME"
+text = "REANUDAR"
 
 [node name="CopyLog" type="Button" parent="Center/Panel"]
 custom_minimum_size = Vector2(320, 72)
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
-text = "COPY LOG"
+text = "COPIAR LOG"
 
 [node name="QualityLabel" type="Label" parent="Center/Panel"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 20
-text = "QUALITY PROFILE"
+text = "PERFIL DE CALIDAD"
 
 [node name="QualitySelector" type="HBoxContainer" parent="Center/Panel"]
 custom_minimum_size = Vector2(320, 72)
@@ -57,7 +57,7 @@ theme_override_constants/separation = 8
 custom_minimum_size = Vector2(320, 72)
 layout_mode = 2
 theme_override_font_sizes/font_size = 24
-text = "FULL VISUAL AUDIT"
+text = "AUDITORÍA VISUAL COMPLETA"
 
 [node name="Diagnostics" type="Button" parent="Center/Panel"]
 custom_minimum_size = Vector2(320, 72)

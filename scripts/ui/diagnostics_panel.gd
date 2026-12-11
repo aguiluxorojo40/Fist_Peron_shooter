@@ -201,10 +201,14 @@ func _scroll_page(screen: int, parent: Control) -> VBoxContainer:
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.visible = false
 	parent.add_child(sc)
+	var pad := MarginContainer.new()  # keeps content clear of the scroll bar
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.add_theme_constant_override("margin_right", 26)
+	sc.add_child(pad)
 	var box := VBoxContainer.new()
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 10)
-	sc.add_child(box)
+	pad.add_child(box)
 	_pages[screen] = sc
 	return box
 
@@ -524,7 +528,8 @@ func _refresh_task_bar() -> void:
 	if st == "IDLE":
 		text = "Sin tarea en curso."
 	else:
-		text = "%s: %s" % [_op_text(String(t["op"])), String(STATE_TEXT.get(st, st))]
+		var terminal := st in DiagnosticExportService.TERMINAL_STATES
+		text = "%s%s: %s" % ["Última tarea · " if terminal else "", _op_text(String(t["op"])), String(STATE_TEXT.get(st, st))]
 		if String(t["current"]) != "":
 			text += " · " + String(t["current"])
 		if int(t["total"]) >= 0:
@@ -556,6 +561,7 @@ static func _op_text(op: String) -> String:
 		"generate_bundle": return "Paquete de diagnóstico"
 		"generate_snapshot": return "Copia del log"
 		"generate_ab_test": return "Auditoría A→B"
+		"": return "Tarea"
 	return op
 
 

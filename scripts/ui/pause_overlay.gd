@@ -169,7 +169,7 @@ func _on_quality_selected(index: int) -> void:
 func copy_log_to_clipboard() -> int:
 	var lines := LogService.get_recent_lines(LOG_LINES_TO_COPY)
 	DisplayServer.clipboard_set("\n".join(lines))
-	_log_info.text = "Copied %d log lines" % lines.size()
+	_log_info.text = "Copiadas %d líneas del log" % lines.size()
 	return lines.size()
 
 

@@ -364,7 +364,7 @@ func _test_pause_menu_touch() -> void:
 	var counter := func() -> void: presses["copy"] += 1
 	copy_log.pressed.connect(counter)
 	await _tap(copy_log.get_global_rect().get_center())
-	_expect(presses["copy"] == 1 and overlay.get_node("Center/Panel/LogInfo").text.begins_with("Copied"), "touching COPY LOG runs the copy action")
+	_expect(presses["copy"] == 1 and overlay.get_node("Center/Panel/LogInfo").text.begins_with("Copiadas"), "touching COPY LOG runs the copy action")
 	copy_log.pressed.disconnect(counter)
 
 	# Ten pause/resume cycles with a finger held across the transition, resuming by touch.
@@ -957,7 +957,7 @@ func _test_visual_audit_pipeline() -> void:
 	var overlay := (load("res://scenes/ui/pause_overlay.tscn") as PackedScene).instantiate() as PauseOverlay
 	get_tree().root.add_child(overlay)
 	var button := overlay.get_node("Center/Panel/FullAudit") as Button
-	_expect(button != null and button.text == "FULL VISUAL AUDIT", "the pause overlay exposes the FULL VISUAL AUDIT button")
+	_expect(button != null and button.text == "AUDITORÍA VISUAL COMPLETA", "the pause overlay exposes the full visual audit button")
 	var first: Variant = overlay.call("start_visual_audit")  # dynamic call: keep the coroutine un-awaited
 	_expect(overlay.is_audit_running() and button.disabled, "the button is disabled while an audit runs")
 	_expect(((await overlay.start_visual_audit()) as Dictionary).is_empty(), "a second audit cannot start while one is running")
