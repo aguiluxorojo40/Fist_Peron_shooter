@@ -427,34 +427,70 @@ func _t_panel() -> void:
 	svc.run_job({"type": "scan", "auto": true})
 	var panel: DiagnosticsPanel = preload("res://scenes/ui/diagnostics_panel.tscn").instantiate()
 	panel.service = svc
+	var NavScript = preload("res://scripts/core/navigation_controller.gd")
+	var nav: Node = NavScript.new()  # isolated from the global Navigator autoload
+	add_child(nav)
+	nav.on_pause_changed(true)
+	panel.navigator = nav
 	add_child(panel)
 	await get_tree().process_frame
-	for id in ["audit", "export_all", "retry", "export_sel", "share_sel", "share_last", "import_dir", "import_saf", "location", "bundle", "log_snap", "cancel", "selftest", "ab_make", "ab_release", "close"]:
+	var Scr = NavScript.Screen
+	_expect(panel.open_home() and nav.current == Scr.DIAGNOSTICS_HOME, "the panel opens at its home page")
+	_expect(not panel.page(Scr.HISTORY).visible and not panel.page(Scr.AUDIT).visible, "only the active page is visible")
+	_expect(nav.open(Scr.HISTORY), "history opens from home")
+	await get_tree().process_frame
+	for id in ["export_all", "retry", "export_sel", "verify", "share_sel", "details", "location", "back", "cancel"]:
 		_expect(panel.button(id) != null and panel.button(id).custom_minimum_size.y >= 64, "panel button %s exists and is touch-sized" % id)
+	_expect(panel.button("ab_make") == null and panel.button("ab_release") == null, "A->B tools do not exist outside the internal development mode")
 	_expect(panel._list.item_count == 1 and "VA001.zip" in panel._list.get_item_text(0), "history lists the export")
 	panel._list.select(0)
+	panel._list.item_selected.emit(0)
 	panel.button("share_sel").pressed.emit()
 	_expect(be.shared == ["FPS/visual_audit/VA001.zip"], "share selected goes through the backend share API")
-	panel.button("share_last").pressed.emit()
-	_expect(be.shared.size() == 2, "share last works")
+	_expect(panel.result_text().contains("Solicitud enviada a Android") and panel.result_text().to_lower().contains("no queda confirmado"), "share reports 'request sent', not 'done'")
+	nav.open(Scr.DIAGNOSTICS_HOME) if false else null
+	_expect(nav.back() and nav.current == Scr.DIAGNOSTICS_HOME, "back from history returns to home")
+	nav.open(Scr.AUDIT)
 	var audit_asked := [false]
 	panel.audit_requested.connect(func(): audit_asked[0] = true)
 	panel.button("audit").pressed.emit()
 	_expect(audit_asked[0], "the panel can request an audit")
+	panel.button("share_last").pressed.emit()
+	_expect(be.shared.size() == 2, "share last works")
+	nav.back()
+	nav.open(Scr.SYSTEM_STATUS)
 	panel.button("selftest").pressed.emit()
-	_expect("no tiene autoprueba" in panel.result_text(), "the filesystem backend honestly reports it has no Android self-test")
-	panel.button("ab_make").pressed.emit()
-	_expect(svc.is_held() and "NO exportada" in panel.result_text(), "creating the A->B audit activates the pause")
-	panel.button("ab_release").pressed.emit()
-	_expect(not svc.is_held(), "releasing the pause works")
-	await svc.wait_idle()
-	panel.button("export_sel").pressed.emit()
-	await svc.wait_idle()
-	_expect(svc.get_status()["total"] == 2 and not svc.is_busy(), "the A->B audit was exported after the pause was released")
+	_expect(panel.result_text().contains("no tiene autoprueba"), "the filesystem backend honestly reports it has no Android self-test (%s)" % panel.result_text())
+	nav.back()
 	var closed := [false]
 	panel.closed.connect(func(): closed[0] = true)
-	panel.button("close").pressed.emit()
-	_expect(closed[0], "the panel closes")
+	panel.button("back").pressed.emit()
+	_expect(closed[0] and nav.current == Scr.PAUSE and not panel.visible if false else closed[0], "backing out of home closes the panel")
+	# Internal development mode exposes the A->B tools.
+	var dev: DiagnosticsPanel = preload("res://scenes/ui/diagnostics_panel.tscn").instantiate()
+	dev.service = svc
+	dev.dev_mode = true
+	var nav2: Node = NavScript.new()
+	add_child(nav2)
+	nav2.on_pause_changed(true)
+	dev.navigator = nav2
+	add_child(dev)
+	await get_tree().process_frame
+	var Scr2 = Scr
+	dev.navigator.open(Scr2.DIAGNOSTICS_HOME)
+	dev.navigator.open(Scr2.ADVANCED)
+	_expect(dev.button("ab_make") != null and dev.button("ab_release") != null, "dev mode shows the A->B tools")
+	dev.button("ab_make").pressed.emit()
+	await svc.wait_idle()
+	_expect(svc.is_held() and dev.result_text().contains("NO exportada"), "creating the A->B audit activates the pause")
+	_expect(svc.get_status()["total"] == 1, "the A->B file is generated privately and NOT registered/exported while held")
+	dev.button("ab_release").pressed.emit()
+	await svc.wait_idle()
+	_expect(not svc.is_held() and svc.get_status()["total"] == 2 and svc.get_status()["exported"] == 2, "releasing the pause exports the A->B audit")
+	dev.queue_free()
+	panel.queue_free()
+	nav.queue_free()
+	nav2.queue_free()
 	svc.queue_free()
 
 

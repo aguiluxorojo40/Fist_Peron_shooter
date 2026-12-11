@@ -7,6 +7,8 @@ extends Node
 var pause_on_focus_loss := true
 ## GameState to drive. Defaults to the autoload; tests inject an isolated instance before _ready.
 var game_state: Node
+## Navigation controller (autoload "Navigator"; tests inject one or leave null). Back is offered to it first.
+var navigator: Node
 
 var _resume_mouse_mode: Input.MouseMode = Input.MOUSE_MODE_VISIBLE
 
@@ -16,6 +18,8 @@ func _ready() -> void:
 	if game_state == null:
 		game_state = GameState
 	game_state.phase_changed.connect(_on_phase_changed)
+	if navigator == null:
+		navigator = get_node_or_null("/root/Navigator")
 
 
 func is_paused() -> bool:
@@ -48,9 +52,17 @@ func release_all_input() -> void:
 	Input.flush_buffered_events()
 
 
+## Escape and Android Back share this path: an open submenu consumes it (goes to its parent); only otherwise does it
+## toggle the gameplay pause.
+func handle_back() -> bool:
+	if navigator != null and navigator.handle_back():
+		return true
+	return toggle_pause()
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
-		toggle_pause()
+		handle_back()
 		get_viewport().set_input_as_handled()
 
 
@@ -64,8 +76,10 @@ func _notification(what: int) -> void:
 		NOTIFICATION_APPLICATION_RESUMED:
 			# Stay paused: the player confirms the resume. Drop any input from the interruption.
 			release_all_input()
+			if navigator != null:
+				navigator.app_resumed()  # keep the open screen, restore its focus
 		NOTIFICATION_WM_GO_BACK_REQUEST:
-			toggle_pause()
+			handle_back()
 
 
 func _on_backgrounded(reason: String) -> void:

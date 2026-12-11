@@ -29,6 +29,8 @@ const COLOR_NEUTRAL := Color(0.9, 0.9, 0.9)
 ## Diagnostic export service shown by the export card. Defaults to the DiagnosticExport autoload; tests inject theirs.
 var export_service: DiagnosticExportService
 
+## Navigation controller ("Navigator" autoload by default; tests inject theirs).
+var navigator: Node
 var _audit_running := false
 var _diagnostics: DiagnosticsPanel
 var _center: Container
@@ -64,10 +66,21 @@ func _ready() -> void:
 		set_export_service(get_node("/root/DiagnosticExport") as DiagnosticExportService)
 	elif export_service != null:
 		set_export_service(export_service)
+	if navigator == null:
+		navigator = get_node_or_null("/root/Navigator")
+	if navigator != null:
+		navigator.screen_changed.connect(_on_screen_changed)
 	EventBus.gameplay_pause_changed.connect(_on_pause_changed)
 	_panel.minimum_size_changed.connect(_queue_layout)
 	_panel.resized.connect(_queue_layout)
 	get_viewport().size_changed.connect(_queue_layout)
+
+
+## The previous menu is hidden while a diagnostics screen is active (one active screen at a time).
+func _on_screen_changed(_previous: int, current: int) -> void:
+	_center.visible = current == 1 or current == 0  # Screen.PAUSE / Screen.PLAYING
+	if current == 1 and visible:
+		_resume_button.grab_focus.call_deferred()
 
 
 func _on_pause_changed(is_paused: bool) -> void:
@@ -162,11 +175,16 @@ func copy_log_to_clipboard() -> int:
 
 ## Opens the "Diagnósticos" panel (history, export, share, import). Returns it, or the already-open one.
 func open_diagnostics() -> DiagnosticsPanel:
-	if _diagnostics != null and is_instance_valid(_diagnostics):
-		return _diagnostics
-	_diagnostics = preload("res://scenes/ui/diagnostics_panel.tscn").instantiate()
-	_diagnostics.audit_requested.connect(func(): start_visual_audit())
-	add_child(_diagnostics)
+	if _diagnostics == null or not is_instance_valid(_diagnostics):
+		# One persistent instance for the whole session: it is shown/hidden by the navigator, never duplicated.
+		_diagnostics = preload("res://scenes/ui/diagnostics_panel.tscn").instantiate()
+		if export_service != null:
+			_diagnostics.service = export_service
+		if navigator != null:
+			_diagnostics.navigator = navigator
+		_diagnostics.audit_requested.connect(func(): start_visual_audit())
+		add_child(_diagnostics)
+	_diagnostics.open_home()
 	return _diagnostics
 
 
@@ -187,25 +205,36 @@ func start_visual_audit() -> Dictionary:
 	_tracked_audit = ""
 	refresh_export_card()
 	_set_buttons_disabled(true)
-	_audit_status.text = "Starting visual audit..."
+	_audit_status.text = "Iniciando auditoría visual…"
 	_audit_preview.visible = true
+	_push_audit_state(true, "Auditoría en curso. Puedes volver atrás: seguirá ejecutándose.")
 	var audit := VisualAudit.new()
 	add_child(audit)
 	audit.progress.connect(_on_audit_progress)
 	var result: Dictionary = await audit.run()
 	audit.queue_free()
 	_audit_preview.visible = false  # only useful while the audit runs; hiding it keeps the menu inside the screen
-	DisplayServer.clipboard_set("%s\nZIP: %s" % [result.get("clipboard", ""), result.get("zip_path", "")])
+	# The clipboard states the PUBLIC path only once the export is confirmed; until then it says the export is pending.
+	# The private ZIP path never leaves the technical details.
+	var origin := export_service.describe_origin(String(result.get("zip_path", ""))) if export_service != null else {"phase": "unavailable"}
+	DisplayServer.clipboard_set(DiagnosticExportService.clipboard_report(String(result.get("clipboard", "")), origin))
 	_audit_status.text = _describe_result(result)
+	_push_audit_state(false, _audit_status.text)
 	track_audit(String(result.get("zip_path", "")))
 	_set_buttons_disabled(false)
 	_audit_running = false
 	return result
 
 
+func _push_audit_state(running: bool, text: String) -> void:
+	if _diagnostics != null and is_instance_valid(_diagnostics):
+		_diagnostics.set_audit_state(running, text)
+
+
 func _on_audit_progress(message: String, preview: Image) -> void:
 	if message != "":
 		_audit_status.text = message
+		_push_audit_state(true, message)
 	if preview != null:
 		_audit_preview.texture = ImageTexture.create_from_image(preview)
 
@@ -223,12 +252,12 @@ func _set_buttons_disabled(disabled: bool) -> void:
 func _describe_result(result: Dictionary) -> String:
 	var summary: Dictionary = result.get("summary", {})
 	var counts: Dictionary = summary.get("counts", {})
-	var text := "AUDIT %s: %d PASS, %d WARN, %d FAIL, %d SKIP" % [
+	var text := "AUDITORÍA %s: %d PASS, %d WARN, %d FAIL, %d SKIP" % [
 		summary.get("overall", "?"), counts.get("PASS", 0), counts.get("WARN", 0), counts.get("FAIL", 0), counts.get("SKIP", 0)]
 	if not bool(result.get("real_renderer", false)):
-		text += "\n(no real renderer: image tests skipped)"
+		text += "\n(sin renderer real: se omitieron las pruebas de imagen)"
 	# Where the file ended up is the export card's job (public name and path); the private path is a technical detail.
-	return text + "\nSummary copied to clipboard"
+	return text + "\nResumen copiado al portapapeles"
 
 
 # --- export card: public name/path, phase, actions -----------------------------------------------------------------

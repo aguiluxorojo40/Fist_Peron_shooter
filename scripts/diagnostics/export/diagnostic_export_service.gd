@@ -165,7 +165,7 @@ func cancel() -> void:
 		_task_set({"state": T_CANCELLING})
 	elif had_queue and not _task.is_empty() and String(_task["state"]) == T_QUEUED:
 		_task_set({"state": T_CANCELLED})
-	changed.emit()
+	_emit_changed.call_deferred()
 
 
 func is_busy() -> bool:
@@ -384,7 +384,7 @@ func _enqueue(job: Dictionary) -> Dictionary:
 	_mutex.unlock()
 	_task_set({"id": job["id"], "op": _op_name(job), "state": T_QUEUED, "current": "", "done": 0, "total": -1,
 		"remaining": -1, "bytes_done": -1, "bytes_total": -1, "verification": "", "error": "", "recovery": "", "summary": {}}, true)
-	changed.emit()
+	_emit_changed.call_deferred()  # enqueueing may happen on any thread; signals only fire on the main thread
 	_pump()
 	return {"accepted": true, "task_id": int(job["id"]), "reason": ""}
 
@@ -404,12 +404,11 @@ static func _op_name(job: Dictionary) -> String:
 ## Copy of the current/last task: {id, op, state, current, done, total, remaining, bytes_done, bytes_total (-1 =
 ## unknown: the UI must then show an indeterminate bar), verification, error, recovery, summary}.
 func task_snapshot() -> Dictionary:
+	var t := {"id": 0, "op": "", "state": T_IDLE, "current": "", "done": 0, "total": -1, "remaining": -1, "bytes_done": -1,
+		"bytes_total": -1, "verification": "", "error": "", "recovery": "", "summary": {}}
 	_mutex.lock()
-	var t := _task.duplicate(true)
+	t.merge(_task.duplicate(true), true)
 	_mutex.unlock()
-	if t.is_empty():
-		t = {"id": 0, "op": "", "state": T_IDLE, "current": "", "done": 0, "total": -1, "remaining": -1, "bytes_done": -1,
-			"bytes_total": -1, "verification": "", "error": "", "recovery": "", "summary": {}}
 	return t
 
 
@@ -429,6 +428,10 @@ func _task_set(fields: Dictionary, reset := false) -> void:
 	var copy := _task.duplicate(true)
 	_mutex.unlock()
 	call_deferred("_emit_task", copy)
+
+
+func _emit_changed() -> void:
+	changed.emit()
 
 
 func _emit_task(t: Dictionary) -> void:
@@ -540,7 +543,7 @@ func _reap() -> void:
 		_thread = null
 		var again := not _queue.is_empty()
 		_mutex.unlock()
-		changed.emit()
+		changed.emit()  # _reap always runs deferred on the main thread
 		if again:
 			_pump()
 
@@ -602,6 +605,9 @@ func _run_job(job: Dictionary) -> Dictionary:
 			if made == "":
 				summary["error"] = "generate_failed"
 				return summary
+			if String(job["gen"]) == "ab_test":
+				summary["generated"] = made  # internal A->B test file: stays private; exporting it is a separate, explicit step
+				return summary
 			var gc := _candidate_from_path(made, "private")
 			if gc.is_empty():
 				summary["error"] = "generate_failed"
@@ -629,7 +635,7 @@ func _generate(kind: String) -> String:
 		"snapshot":
 			return DiagnosticTools.snapshot_log(work_dir.path_join("snapshots"))
 		"ab_test":
-			return DiagnosticTools.create_ab_test_audit("user://visual_audit", build_id)
+			return DiagnosticTools.create_ab_test_audit(scan_dirs[0] if not scan_dirs.is_empty() else "user://visual_audit", build_id)
 	return ""
 
 
