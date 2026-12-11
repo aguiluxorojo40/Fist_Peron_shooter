@@ -46,7 +46,7 @@ func load_from_disk() -> void:
 			loaded_from_backup = candidate != path
 			return
 		load_corrupt = true
-		var keep := candidate + ".corrupt"
+		var keep: String = str(candidate) + ".corrupt"
 		if not FileAccess.file_exists(keep):
 			var cf := FileAccess.open(keep, FileAccess.WRITE)
 			if cf != null:
