@@ -795,6 +795,11 @@ func _t_orchestrator() -> void:
 	o.deps = d
 	r = await o.run_all()
 	_expect(r["results"][5]["verdict"] == "SKIP", "orch: empty log is SKIP")
+	# GameplayValidator on its own: absent or skipped required tests never give PASS.
+	var Gv = preload("res://scripts/diagnostics/core/gameplay_validator.gd")
+	_expect(Gv.from_audit([{"id": "V06", "verdict": "PASS"}, {"id": "V07", "verdict": "PASS"}])["verdict"] == "SKIP", "mechanics: missing V18 -> SKIP")
+	_expect(Gv.from_audit([{"id": "V06", "verdict": "PASS"}, {"id": "V07", "verdict": "PASS"}, {"id": "V18", "verdict": "PASS"}])["verdict"] == "PASS", "mechanics: all pass -> PASS")
+	_expect(Gv.from_audit([{"id": "V06", "verdict": "WARN"}, {"id": "V07", "verdict": "PASS"}, {"id": "V18", "verdict": "PASS"}])["verdict"] == "WARN", "mechanics: warn propagates")
 	# No collaborators at all: everything SKIP, never PASS (PRESENT aside).
 	o = Orch.new()
 	o.out_dir = dir

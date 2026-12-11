@@ -33,6 +33,15 @@ MUTATIONS = [
     ("zip_write_unchecked", "scripts/diagnostics/export/diagnostic_tools.gd", "	err = DirAccess.rename_absolute(part, path)\n	if err != OK:\n		DirAccess.remove_absolute(part)  # never leave a half-published file behind\n	return err", "	err = DirAccess.rename_absolute(part, path)\n	if err != OK:\n		DirAccess.remove_absolute(part)\n	return OK", "stab"),
     ("disabled_without_reason", "scripts/ui/diagnostics_panel.gd", 'return {"enabled": false, "reason": "No hay exportaciones fallidas que reintentar."}', 'return {"enabled": false, "reason": ""}', "nav"),
     ("ab_tools_always_visible", "scripts/ui/diagnostics_panel.gd", "		if (id == \"ab_make\" or id == \"ab_release\") and not dev_mode:", "		if false:", "export"),
+    ("pass_without_evidence_allowed", "scripts/diagnostics/core/diagnostic_result.gd", '	if r["verdict"] == PASS and (r["evidence"] as Array).is_empty() and int(r["samples"]) <= 0:\n		r["verdict"] = SKIP', '	if false:\n		r["verdict"] = SKIP', "stab"),
+    ("skip_counts_as_pass", "scripts/diagnostics/core/diagnostic_result.gd", '	if seen.has(SKIP) or not seen.has(PASS):', '	if not seen.has(PASS):', "stab"),
+    ("short_perf_window_valid", "scripts/diagnostics/core/performance_profiler.gd", '	if total < min_duration_us:', '	if false:', "stab"),
+    ("g5_severe_hitch_ignored", "scripts/diagnostics/core/performance_profiler.gd", '"verdict": "PASS" if over_severe == 0 else "FAIL"', '"verdict": "PASS"', "stab"),
+    ("pause_event_ignored", "scripts/diagnostics/core/performance_profiler.gd", '		if INVALIDATING.has(String(e.get("name", "")))', '		if false and INVALIDATING.has(String(e.get("name", "")))', "stab"),
+    ("orchestrator_allows_reentry", "scripts/diagnostics/core/diagnostic_orchestrator.gd", '	if running:\n		return {"accepted": false', '	if false:\n		return {"accepted": false', "stab"),
+    ("orchestrator_ignores_cancel", "scripts/diagnostics/core/diagnostic_orchestrator.gd", '		if _cancel:\n			results.append', '		if false:\n			results.append', "stab"),
+    ("mechanics_skip_is_pass", "scripts/diagnostics/core/gameplay_validator.gd", '			verdict = _worse(verdict, DResult.SKIP)\n			notes.append("%s ausente" % id)', '			notes.append("%s ausente" % id)', "stab"),
+    ("empty_log_is_pass", "scripts/diagnostics/core/runtime_monitor.gd", '	if seen == 0:\n		verdict = DResult.SKIP', '	if false:\n		verdict = DResult.SKIP', "stab"),
 ]
 
 

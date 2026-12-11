@@ -248,7 +248,7 @@ func _action_rows(box: VBoxContainer, ids: Array, per_row := 2) -> void:
 
 func _build_audit(parent: Control) -> void:
 	var box := _scroll_page(Nav.Screen.AUDIT, parent)
-	box.add_child(_label("La auditoría recorre 18 pruebas de imagen, cámara, movimiento y combate. Tarda unos minutos y pausa el juego. El informe se guarda en el dispositivo y se exporta a Descargas/FPS/visual_audit.", FONT_SMALL))
+	box.add_child(_label("“Diagnóstico completo” encadena 9 pasos (entorno, almacenamiento, rendimiento, auditoría visual, mecánicas, errores, informe, exportación y resultado); un paso sin evidencia queda como OMITIDO, nunca como correcto. La auditoría visual recorre las pruebas de imagen, cámara, movimiento y combate. Tarda unos minutos y pausa el juego. El informe se guarda en el dispositivo y se exporta a Descargas/FPS/visual_audit.", FONT_SMALL))
 	_audit_text = _label("", FONT_BODY)
 	box.add_child(_audit_text)
 	_action_rows(box, ACTIONS[Nav.Screen.AUDIT], 1)

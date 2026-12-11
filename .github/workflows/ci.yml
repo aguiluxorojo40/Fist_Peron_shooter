@@ -3,7 +3,7 @@ name: Godot CI
 on:
   pull_request:
   push:
-    branches: [main, develop, "claude/fps-visual-fixes"]
+    branches: [main, develop, "claude/fps-visual-fixes", "fix/diagnostics-stabilization"]
   workflow_dispatch:
 
 permissions:
@@ -77,6 +77,25 @@ jobs:
 
       - name: Run FULL VISUAL AUDIT
         run: tools/ci/run_visual_audit.sh "${RUNNER_TEMP}/visual-audit"
+
+      - name: Render diagnostics screen tour (real GL screenshots)
+        shell: bash
+        run: |
+          set -o pipefail
+          for res in 1280x720 1600x720 1280x960; do
+            xvfb-run -a -s "-screen 0 1920x1080x24" godot --path . --rendering-driver opengl3 --resolution "$res" \
+              res://tools/screenshots/tour.tscn -- "${RUNNER_TEMP}/tour/$res"
+          done
+          ls -R "${RUNNER_TEMP}/tour" | head -60
+
+      - name: Upload diagnostics screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostics-screen-tour
+          path: ${{ runner.temp }}/tour/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Publish report summary
         if: always()

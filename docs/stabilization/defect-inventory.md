@@ -20,3 +20,9 @@ Estado: R = reproducido, C = hallado por lectura de código (se cubre con prueba
 | D13 | C | Mezcla ES/EN en el panel | Cadenas heterogéneas | Unificar en español |
 | D14 | C | Botones A→B siempre visibles | Sin modo desarrollo | Solo con modo interno |
 | D15 | C | Sin estado observable de tarea | Solo `changed` genérico | Máquina de estados de tareas |
+| D16 | R | La lista de historial no respondía a toques en el móvil | `ItemList` estándar ignora `InputEventScreenTouch` con `emulate_mouse_from_touch=false`; descubierto al inyectar eventos táctiles reales | `TouchItemList` (toque = seleccionar, arrastre = desplazar) |
+| D17 | R | V19 (aislamiento) fallaba falsamente (`mouse_mode` 0→2) | Se comparaba el estado antes de restaurar entradas/ratón | Restaurar primero, comparar después |
+| D18 | R | Un `cancel()` previo a `run()` se perdía | `run()` reiniciaba el indicador al empezar | Reiniciar al terminar |
+| D19 | R | La auditoría no distinguía ERROR/CANCELLED ni dejaba tiempo límite por paso | Solo PASS/WARN/FAIL/INFO/SKIP | Veredictos ERROR y CANCELLED, `step_timeout_ms`, `cancel()` |
+| D20 | R | Nombres de ZIP con sello de 1 s podían colisionar; escritura de ZIP sin comprobar ni atómica | `Time` en segundos, `ZIPPacker` sin comprobar | `unique_path` (ms + contador), `write_zip_atomic` |
+| D21 | R | Texto "18 pruebas" fijo en la pantalla de auditoría (ya son 20) | Cadena literal | Sin número fijo |
