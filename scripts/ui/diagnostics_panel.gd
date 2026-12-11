@@ -6,6 +6,7 @@ extends CanvasLayer
 ## on its own where "back" goes. It owns no timers or threads: every task state comes from DiagnosticExportService.
 
 signal audit_requested
+signal full_diagnostic_requested
 signal closed
 
 const BUTTON_HEIGHT := 64
@@ -25,14 +26,14 @@ const TITLES := {
 }
 ## Which actions live on which screen (also the source of the behaviour matrix in docs/stabilization).
 const ACTIONS := {
-	Nav.Screen.AUDIT: ["audit", "copy_report", "share_last"],
+	Nav.Screen.AUDIT: ["full_diag", "audit", "copy_report", "share_last"],
 	Nav.Screen.HISTORY: ["export_all", "retry", "export_sel", "verify", "share_sel", "details", "location"],
 	Nav.Screen.SYSTEM_STATUS: ["selftest", "verify"],
 	Nav.Screen.ADVANCED: ["import_dir", "import_saf", "bundle", "log_snap", "ab_make", "ab_release"],
 	Nav.Screen.FILE_DETAILS: ["export_sel", "share_sel", "copy_report"],
 }
 const LABELS := {
-	"audit": "Ejecutar auditoría visual completa", "copy_report": "Copiar informe", "share_last": "Compartir último exportado",
+	"full_diag": "Diagnóstico completo (1 botón)", "audit": "Ejecutar auditoría visual completa", "copy_report": "Copiar informe", "share_last": "Compartir último exportado",
 	"export_all": "Buscar y exportar pendientes", "retry": "Reintentar fallidos", "export_sel": "Exportar seleccionado",
 	"verify": "Verificar archivos existentes", "share_sel": "Compartir seleccionado", "details": "Detalles", "location": "Abrir carpeta",
 	"selftest": "Autoprueba de almacenamiento", "cancel": "Cancelar tarea", "import_dir": "Importar carpeta Download/FPS",
@@ -379,9 +380,9 @@ func action_state(id: String) -> Dictionary:
 	var info: Dictionary = service.describe_entry(_selected_sha) if _selected_sha != "" else {}
 	var wait_reason := "Hay una tarea en curso: espera a que termine o cancélala."
 	match id:
-		"audit":
+		"full_diag", "audit":
 			if audit_running:
-				return {"enabled": false, "reason": "Ya hay una auditoría en curso."}
+				return {"enabled": false, "reason": "Ya hay una auditoría o diagnóstico en curso."}
 			return {"enabled": true, "reason": ""}
 		"copy_report":
 			if _report_target().is_empty():
@@ -684,6 +685,9 @@ func _on_button(id: String) -> void:
 		_result.text = String(st["reason"])
 		return
 	match id:
+		"full_diag":
+			full_diagnostic_requested.emit()
+			_result.text = "Diagnóstico completo solicitado."
 		"audit":
 			audit_requested.emit()
 			_result.text = "Auditoría solicitada."

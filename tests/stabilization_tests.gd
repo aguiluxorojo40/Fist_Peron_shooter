@@ -6,6 +6,7 @@ extends Node
 const FakeGameState = preload("res://tests/fixtures/fake_game_state.gd")
 const ROOT := "user://ci_stab"
 const Profiler = preload("res://scripts/diagnostics/core/performance_profiler.gd")
+const Orch = preload("res://scripts/diagnostics/core/diagnostic_orchestrator.gd")
 const DResult = preload("res://scripts/diagnostics/core/diagnostic_result.gd")
 
 var assertions := 0
@@ -138,6 +139,8 @@ func run() -> void:
 	await _t_audit_cancel_and_timeout()
 	_t_profiler()
 	_t_result_schema()
+	await _t_orchestrator()
+	await _t_endurance()
 	await _t_random_sequences()
 	_wipe(ProjectSettings.globalize_path(ROOT))
 
@@ -725,3 +728,165 @@ func _t_result_schema() -> void:
 	_expect(DResult.overall([p, DResult.make("F", "t", DResult.FAIL)]) == "FAIL", "overall: fail")
 	_expect(DResult.overall([p, DResult.make("E", "t", DResult.ERROR), DResult.make("F", "t", DResult.FAIL)]) == "ERROR", "overall: error over fail")
 	_expect(DResult.overall([p, DResult.make("C", "t", DResult.CANCELLED)]) == "CANCELLED", "overall: cancelled")
+
+
+func _good_deps(dir: String) -> Dictionary:
+	var res: Array = []
+	for id in ["V06", "V07", "V18"]:
+		res.append({"id": id, "verdict": "PASS"})
+	return {
+		"env": func(): return {"ok": true, "details": "env ok"},
+		"storage": func(): return {"ok": true, "details": "selftest ok"},
+		"perf": func(): return {"dts": _series(7200, 16667), "events": []},
+		"audit": func(): return {"zip_path": dir.path_join("a.zip"), "summary": {"overall": "PASS", "complete": true, "tests": 20, "skipped": []}, "results": res},
+		"engine": func(): return PackedStringArray(['{"level":"INFO","message":"x"}']),
+		"export": func(p): return {"ok": FileAccess.file_exists(p), "state": "exported", "details": p.get_file()},
+	}
+
+
+func _t_orchestrator() -> void:
+	var dir := ProjectSettings.globalize_path(ROOT).path_join("orch")
+	_wipe(dir)
+	var o = Orch.new()
+	o.out_dir = dir
+	o.deps = _good_deps(dir)
+	var r: Dictionary = await o.run_all()
+	_expect(r["overall"] == "PASS" and r["results"].size() == 9, "orch: all-good run is PASS with 9 steps")
+	for x in r["results"]:
+		_expect(DResult.is_valid(x), "orch: result %s follows schema" % x["id"])
+	_expect(FileAccess.file_exists(String(r["results"][6]["evidence"][0]).get_slice(" +", 0)) or DirAccess.get_files_at(dir).size() > 0, "orch: consolidated ZIP written")
+	# Missing perf evidence (short session) must be INCONCLUSIVE, never PASS.
+	var d := _good_deps(dir)
+	d["perf"] = func(): return {"dts": _series(600, 16667), "events": []}
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["overall"] == "INCONCLUSIVE", "orch: short perf window -> INCONCLUSIVE")
+	_expect(r["results"][2]["verdict"] == "SKIP" and "faltan" in String(r["results"][2]["cause"]), "orch: perf SKIP states remaining seconds")
+	# A failing audit test propagates.
+	d = _good_deps(dir)
+	d["audit"] = func(): return {"zip_path": "", "summary": {"overall": "FAIL", "complete": true, "tests": 20, "skipped": []}, "results": [{"id": "V06", "verdict": "FAIL"}, {"id": "V07", "verdict": "PASS"}, {"id": "V18", "verdict": "PASS"}]}
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["overall"] == "FAIL" and r["results"][4]["verdict"] == "FAIL", "orch: audit FAIL -> mechanics FAIL -> overall FAIL")
+	# Skipped mechanics tests never PASS the mechanics step.
+	d = _good_deps(dir)
+	d["audit"] = func(): return {"zip_path": "", "summary": {"overall": "PASS", "complete": false, "tests": 20, "skipped": ["V18"]}, "results": [{"id": "V06", "verdict": "PASS"}, {"id": "V07", "verdict": "PASS"}, {"id": "V18", "verdict": "SKIP"}]}
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["results"][4]["verdict"] == "SKIP" and r["results"][3]["verdict"] == "WARN" and r["overall"] != "PASS", "orch: skipped V18 is not PASS")
+	# Engine errors in the log fail the engine step.
+	d = _good_deps(dir)
+	d["engine"] = func(): return PackedStringArray(['{"level":"ERROR","message":"boom"}', "not json"])
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["results"][5]["verdict"] == "FAIL" and r["overall"] == "FAIL", "orch: engine error -> FAIL")
+	# Empty log is SKIP, not PASS.
+	d["engine"] = func(): return PackedStringArray()
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["results"][5]["verdict"] == "SKIP", "orch: empty log is SKIP")
+	# No collaborators at all: everything SKIP, never PASS (PRESENT aside).
+	o = Orch.new()
+	o.out_dir = dir
+	r = await o.run_all()
+	_expect(r["overall"] == "INCONCLUSIVE", "orch: no deps -> INCONCLUSIVE")
+	# Unwritable output dir -> REPORT ERROR, export SKIP.
+	var blocker := dir.path_join("blocker")
+	_write(blocker, "x")
+	o = Orch.new()
+	o.out_dir = blocker.path_join("sub")
+	o.deps = _good_deps(dir)
+	r = await o.run_all()
+	_expect(r["results"][6]["verdict"] == "ERROR" and r["results"][7]["verdict"] == "SKIP" and r["overall"] == "ERROR", "orch: report write failure surfaces as ERROR")
+	# Export failure is FAIL, not hidden.
+	d = _good_deps(dir)
+	d["export"] = func(_p): return {"ok": false, "state": "failed", "details": "sin espacio"}
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["results"][7]["verdict"] == "FAIL" and r["overall"] == "FAIL", "orch: export failure -> FAIL")
+	# Cancel during audit: remaining steps CANCELLED.
+	d = _good_deps(dir)
+	var holder := {"o": null}
+	d["audit"] = func():
+		holder["o"].cancel()
+		return {"zip_path": "", "summary": {"overall": "CANCELLED", "complete": false, "tests": 3, "skipped": []}, "results": []}
+	o = Orch.new()
+	holder["o"] = o
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["overall"] == "CANCELLED", "orch: cancel -> CANCELLED")
+	for i in range(4, 9):
+		_expect(r["results"][i]["verdict"] == "CANCELLED", "orch: step %d cancelled after cancel" % i)
+	# Re-entry while running is rejected.
+	d = _good_deps(dir)
+	d["audit"] = func():
+		await Engine.get_main_loop().process_frame
+		return {"zip_path": "", "summary": {"overall": "PASS", "complete": true, "tests": 20, "skipped": []}, "results": []}
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	Callable(o, "run_all").call()
+	var second: Dictionary = await o.run_all()
+	_expect(second.get("accepted", true) == false and second.get("reason") == "already_running", "orch: no duplicate run")
+	while o.running:
+		await Engine.get_main_loop().process_frame
+	# Running a step alone.
+	var one: Dictionary = await o.run_step("ENV")
+	_expect(one["verdict"] == "PASS" and one["id"] == "ENV", "orch: single step runs alone")
+
+
+## Long-session behaviour: many orchestrated runs and many service jobs must not grow nodes, objects or threads.
+func _t_endurance() -> void:
+	var dir := ProjectSettings.globalize_path(ROOT).path_join("endurance")
+	_wipe(dir)
+	var nodes_before := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	var orphans_before := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
+	for i in 60:
+		var o = Orch.new()
+		o.out_dir = dir
+		o.deps = _good_deps(dir)
+		var r: Dictionary = await o.run_all()
+		if r["overall"] != "PASS":
+			_expect(false, "endurance: run %d overall %s" % [i, r["overall"]])
+			break
+	_expect(DirAccess.get_files_at(dir).size() == 60, "endurance: 60 runs -> 60 distinct ZIPs (no name collisions, no .part leftovers)")
+	for f in DirAccess.get_files_at(dir):
+		_expect(not f.ends_with(".part"), "endurance: no .part leftover %s" % f)
+	var c := _case()
+	var svc := _svc(c)
+	for i in 40:
+		_va(c, "2026-12-%02d_%02d-00-00" % [1 + i % 28, i % 24], "endurance %d" % i)
+	svc.request_scan()
+	var guard := 0
+	while svc.is_busy() and guard < 600:
+		await get_tree().create_timer(0.05).timeout
+		guard += 1
+	for i in 25:
+		svc.verify_existing()
+		svc.run_selftest()
+		await get_tree().process_frame
+	guard = 0
+	while svc.is_busy() and guard < 600:
+		await get_tree().create_timer(0.05).timeout
+		guard += 1
+	_expect(not svc.is_busy(), "endurance: service drains after repeated verify/selftest")
+	var st := svc.get_status()
+	_expect(int(st["failed"]) == 0 and int(st["exported"]) == 40, "endurance: 40 distinct audits exported once, none failed (got %d/%d)" % [st["exported"], st["failed"]])
+	remove_child(svc)
+	svc.free()
+	await get_tree().process_frame
+	_expect(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)) <= nodes_before + 2, "endurance: node count does not grow (%d -> %d)" % [nodes_before, int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))])
+	_expect(int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)) <= orphans_before + 2, "endurance: no orphan nodes")

@@ -31,6 +31,8 @@ var export_service: DiagnosticExportService
 
 ## Navigation controller ("Navigator" autoload by default; tests inject theirs).
 var navigator: Node
+const Orchestrator = preload("res://scripts/diagnostics/core/diagnostic_orchestrator.gd")
+
 var _audit_running := false
 var _diagnostics: DiagnosticsPanel
 var _center: Container
@@ -183,9 +185,73 @@ func open_diagnostics() -> DiagnosticsPanel:
 		if navigator != null:
 			_diagnostics.navigator = navigator
 		_diagnostics.audit_requested.connect(func(): start_visual_audit())
+		_diagnostics.full_diagnostic_requested.connect(func(): start_full_diagnostic())
 		add_child(_diagnostics)
 	_diagnostics.open_home()
 	return _diagnostics
+
+
+## One-button full diagnostic (9 steps). Real collaborators; the orchestrator never reports PASS without evidence.
+func start_full_diagnostic() -> Dictionary:
+	if _audit_running:
+		return {}
+	_audit_running = true
+	_set_buttons_disabled(true)
+	_push_audit_state(true, "Diagnóstico completo en curso…")
+	var orch = Orchestrator.new()
+	var holder := {"audit": null}
+	orch.deps = {
+		"env": func(): return Orchestrator.probe_environment(),
+		"storage": func(): return await _full_diag_storage(),
+		"perf": func(): return {"dts": PerfMonitor.raw_segment(), "events": []},
+		"audit": func():
+			var a := VisualAudit.new()
+			holder["audit"] = a
+			add_child(a)
+			a.progress.connect(_on_audit_progress)
+			var r: Dictionary = await a.run()
+			a.queue_free()
+			holder["audit"] = null
+			_audit_preview.visible = false
+			return r,
+		"cancel_audit": func():
+			if holder["audit"] != null and is_instance_valid(holder["audit"]):
+				holder["audit"].cancel(),
+		"engine": func(): return LogService.get_recent_lines(500, true),
+		"export": func(path): return await _full_diag_export(path),
+	}
+	orch.step_changed.connect(func(i, id, st): _push_audit_state(true, "Diagnóstico %d/9 · %s · %s" % [i + 1, id, st]))
+	var result: Dictionary = await orch.run_all()
+	var lines := PackedStringArray()
+	for r in result["results"]:
+		lines.append("%s: %s%s" % [r["id"], r["verdict"], (" (%s)" % r["cause"]) if String(r["cause"]) != "" else ""])
+	var text := "DIAGNÓSTICO COMPLETO: %s\n%s" % [result["overall"], "\n".join(lines)]
+	_audit_status.text = text
+	_push_audit_state(false, text)
+	_set_buttons_disabled(false)
+	_audit_running = false
+	return result
+
+
+func _full_diag_storage() -> Dictionary:
+	if export_service == null:
+		return {"ok": false, "details": "Servicio de exportación no disponible"}
+	var t := export_service.run_selftest()
+	if not bool(t.get("accepted", false)):
+		return {"ok": false, "details": "Autoprueba rechazada: %s" % t.get("reason", "")}
+	var s: Dictionary = await export_service.job_finished
+	return {"ok": String(s.get("verification", "")) == "ok", "details": "autoprueba %s" % s.get("verification", "?")}
+
+
+func _full_diag_export(path: String) -> Dictionary:
+	if export_service == null:
+		return {"ok": false, "state": "unavailable", "details": "Servicio no disponible"}
+	export_service.notify_new_file(path)
+	var s: Dictionary = await export_service.job_finished
+	var origin := export_service.describe_origin(path)
+	var phase := String(origin.get("phase", ""))
+	var ok := phase == "exported" and int(s.get("failed", 0)) == 0
+	return {"ok": ok, "state": phase, "details": "exportación %s" % phase}
 
 
 func is_audit_running() -> bool:

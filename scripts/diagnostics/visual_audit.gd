@@ -1336,7 +1336,7 @@ func _finish(out_dir: String) -> Dictionary:
 			"real_renderer": _real_renderer, "counts": summary["counts"]})
 	return {
 		"zip_path": zip_path, "write_error": err, "summary": summary, "clipboard": report.to_clipboard_summary(),
-		"export_queued": export_queued, "real_renderer": _real_renderer,
+		"export_queued": export_queued, "real_renderer": _real_renderer, "results": report.results,
 	}
 
 

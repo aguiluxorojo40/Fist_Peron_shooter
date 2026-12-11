@@ -448,13 +448,21 @@ func _t_panel() -> void:
 	panel.button("share_sel").pressed.emit()
 	_expect(be.shared == ["FPS/visual_audit/VA001.zip"], "share selected goes through the backend share API")
 	_expect(panel.result_text().contains("Solicitud enviada a Android") and panel.result_text().to_lower().contains("no queda confirmado"), "share reports 'request sent', not 'done'")
-	nav.open(Scr.DIAGNOSTICS_HOME) if false else null
 	_expect(nav.back() and nav.current == Scr.DIAGNOSTICS_HOME, "back from history returns to home")
 	nav.open(Scr.AUDIT)
 	var audit_asked := [false]
 	panel.audit_requested.connect(func(): audit_asked[0] = true)
 	panel.button("audit").pressed.emit()
 	_expect(audit_asked[0], "the panel can request an audit")
+	# One-button full diagnostic: reachable from the audit page, touch-sized, and it only raises a request.
+	var got := {"n": 0}
+	panel.full_diagnostic_requested.connect(func(): got["n"] += 1)
+	_expect(panel.button("full_diag") != null and panel.button("full_diag").custom_minimum_size.y >= 64, "full diagnostic button exists and is touch-sized")
+	panel.button("full_diag").pressed.emit()
+	_expect(got["n"] == 1, "full diagnostic press emits one request")
+	panel.set_audit_state(true, "x")
+	_expect(not bool(panel.action_state("full_diag")["enabled"]), "full diagnostic disabled while an audit runs")
+	panel.set_audit_state(false, "")
 	panel.button("share_last").pressed.emit()
 	_expect(be.shared.size() == 2, "share last works")
 	nav.back()
