@@ -141,6 +141,8 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 				"La prueba termino sin producir resultado (error de script: ver log_tail.txt).")
 	await _clear_set()
 	_add_frame_timing()
+	_release_inputs()
+	Input.mouse_mode = _saved_mouse_mode  # restore BEFORE comparing: V19 checks the state the player is handed back
 	var world_after := _world_snapshot()
 	var drift := world_diff(world_before, world_after)
 	report.add_result("V19", "Aislamiento: la auditoría no modifica la partida", "input", AuditReport.PASS if drift.is_empty() else AuditReport.FAIL,

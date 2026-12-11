@@ -117,7 +117,12 @@ func summary() -> Dictionary:
 		overall = WARN
 	elif counts[PASS] == 0:
 		overall = INCOMPLETE  # nothing was actually verified (e.g. no real renderer): never report that as PASS
-	return {"counts": counts, "by_layer": by_layer, "overall": overall, "tests": results.size()}
+	var skipped: Array = []
+	for r in results:
+		if r["verdict"] == SKIP:
+			skipped.append(r["id"])
+	# "complete" = no test was skipped for lack of evidence: an overall PASS with complete=false is a partial PASS.
+	return {"counts": counts, "by_layer": by_layer, "overall": overall, "tests": results.size(), "skipped": skipped, "complete": skipped.is_empty()}
 
 
 func to_dictionary() -> Dictionary:

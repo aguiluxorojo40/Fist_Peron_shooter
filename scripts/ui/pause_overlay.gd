@@ -254,6 +254,8 @@ func _describe_result(result: Dictionary) -> String:
 	var counts: Dictionary = summary.get("counts", {})
 	var text := "AUDITORÍA %s: %d PASS, %d WARN, %d FAIL, %d SKIP" % [
 		summary.get("overall", "?"), counts.get("PASS", 0), counts.get("WARN", 0), counts.get("FAIL", 0), counts.get("SKIP", 0)]
+	if not bool(summary.get("complete", true)):
+		text += "\nINCOMPLETA: sin evidencia en %s (no cuenta como PASS completo)" % ", ".join(PackedStringArray(summary.get("skipped", [])))
 	if not bool(result.get("real_renderer", false)):
 		text += "\n(sin renderer real: se omitieron las pruebas de imagen)"
 	# Where the file ended up is the export card's job (public name and path); the private path is a technical detail.
