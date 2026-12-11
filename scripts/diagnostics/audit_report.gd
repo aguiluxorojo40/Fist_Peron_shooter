@@ -8,6 +8,13 @@ const FAIL := "FAIL"
 const INFO := "INFO"
 const SKIP := "SKIP"
 const INCOMPLETE := "INCOMPLETE"
+## ERROR = the test itself broke (timeout, script error); CANCELLED = the user/orchestrator stopped it. Neither is a PASS.
+const ERROR := "ERROR"
+const CANCELLED := "CANCELLED"
+const PROTOCOL_VERSION := "audit/2"
+## What kind of evidence a test produces: the shipped game ("gameplay"), a reference scene built for the measurement
+## ("synthetic") or a configuration/environment read ("configuration"). Never mixed up in the report.
+const EVIDENCE_KIND := {"V00": "configuration", "V15": "configuration", "V16": "configuration", "V12": "gameplay", "V17": "gameplay", "V18": "gameplay", "V13": "audit_cost"}
 
 const LAYERS: Array[String] = ["camera", "material", "renderer", "input", "physics", "feedback"]
 
@@ -34,7 +41,24 @@ func add_result(id: String, title: String, suspect: String, verdict: String, mea
 		"verdict": verdict,
 		"measurements": measurements,
 		"notes": notes,
+		"protocol_version": PROTOCOL_VERSION,
+		"evidence_kind": String(EVIDENCE_KIND.get(id, "synthetic")),
+		"duration_ms": -1,
 	})
+
+
+func set_field(id: String, key: String, value: Variant) -> void:
+	for r in results:
+		if r["id"] == id:
+			r[key] = value
+			return
+
+
+func remove_result(id: String) -> void:
+	for i in results.size():
+		if results[i]["id"] == id:
+			results.remove_at(i)
+			return
 
 
 ## `info` documents the capture: test, kind ("instrumental" = reference scene made for the measurement,
@@ -72,7 +96,7 @@ func get_result(id: String) -> Dictionary:
 
 
 func summary() -> Dictionary:
-	var counts := {PASS: 0, WARN: 0, FAIL: 0, INFO: 0, SKIP: 0}
+	var counts := {PASS: 0, WARN: 0, FAIL: 0, INFO: 0, SKIP: 0, ERROR: 0, CANCELLED: 0}
 	var by_layer := {}
 	for layer in LAYERS:
 		by_layer[layer] = {"WARN": [], "FAIL": []}
@@ -83,7 +107,11 @@ func summary() -> Dictionary:
 		if (verdict == WARN or verdict == FAIL) and by_layer.has(suspect):
 			(by_layer[suspect][verdict] as Array).append(r["id"])
 	var overall := PASS
-	if counts[FAIL] > 0:
+	if counts[CANCELLED] > 0:
+		overall = CANCELLED
+	elif counts[ERROR] > 0:
+		overall = ERROR
+	elif counts[FAIL] > 0:
 		overall = FAIL
 	elif counts[WARN] > 0:
 		overall = WARN
@@ -117,8 +145,8 @@ func to_markdown() -> String:
 	var out := PackedStringArray()
 	out.append("# FULL VISUAL AUDIT")
 	out.append("")
-	out.append("Resultado global: **%s** (%d pruebas: %d PASS, %d WARN, %d FAIL, %d INFO, %d SKIP)" % [
-		s["overall"], s["tests"], c[PASS], c[WARN], c[FAIL], c[INFO], c[SKIP]])
+	out.append("Resultado global: **%s** (%d pruebas: %d PASS, %d WARN, %d FAIL, %d ERROR, %d CANCELLED, %d INFO, %d SKIP)" % [
+		s["overall"], s["tests"], c[PASS], c[WARN], c[FAIL], c[ERROR], c[CANCELLED], c[INFO], c[SKIP]])
 	out.append("")
 	out.append("Render: **%s** | driver: %s | tamaño de captura: %s" % [
 		meta.get("adapter", "?"), meta.get("rendering_driver", "?"), meta.get("capture_size", "?")])
@@ -159,12 +187,9 @@ func to_clipboard_summary() -> String:
 	return "\n".join(lines)
 
 
-## Writes the ZIP. `extra_files` maps in-zip names to text. Returns an Error code.
+## Writes the ZIP transactionally (<path>.part, every packer result checked, then renamed): an interrupted or failed
+## write never leaves a ZIP under its final name. `extra_files` maps in-zip names to text. Returns an Error code.
 func write_zip(path: String, extra_files: Dictionary = {}) -> Error:
-	var packer := ZIPPacker.new()
-	var err := packer.open(path)
-	if err != OK:
-		return err
 	var files := {
 		"report.md": to_markdown(),
 		"report.json": to_json(),
@@ -172,15 +197,12 @@ func write_zip(path: String, extra_files: Dictionary = {}) -> Error:
 		"screenshots/index.csv": shots_index_csv(),
 	}
 	files.merge(extra_files, true)
+	var bytes := {}
 	for file_name in files:
-		packer.start_file(String(file_name))
-		packer.write_file(String(files[file_name]).to_utf8_buffer())
-		packer.close_file()
+		bytes[String(file_name)] = String(files[file_name]).to_utf8_buffer()
 	for shot in shots:
-		packer.start_file("screenshots/%s.png" % shot["name"])
-		packer.write_file(shot["bytes"])
-		packer.close_file()
-	return packer.close()
+		bytes["screenshots/%s.png" % shot["name"]] = shot["bytes"]
+	return DiagnosticTools.write_zip_atomic(path, bytes) as Error
 
 
 static func _ids(ids: Array) -> String:

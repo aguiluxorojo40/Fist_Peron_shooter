@@ -934,7 +934,13 @@ func _test_visual_audit_pipeline() -> void:
 	var report := audit.report
 	_expect(int(result["write_error"]) == OK and FileAccess.file_exists(String(result["zip_path"])), "the audit writes its ZIP")
 	_expect(report.get_result("V00").size() > 0 and report.get_result("V13").size() > 0, "environment and frame-timing results are always produced")
-	_expect(report.results.size() == 19, "every registered test produced exactly one result (got %d)" % report.results.size())
+	_expect(report.results.size() == 20, "every registered test produced exactly one result (got %d)" % report.results.size())
+	_expect(report.get_result("V19").get("verdict", "") == AuditReport.PASS, "the audit leaves the game state untouched (V19 isolation)")
+	var ids := {}
+	for r in report.results:
+		_expect(not ids.has(r["id"]), "result id %s is unique" % r["id"])
+		ids[r["id"]] = true
+		_expect(r["protocol_version"] == AuditReport.PROTOCOL_VERSION and r["evidence_kind"] in ["synthetic", "gameplay", "configuration", "audit_cost"], "result %s carries protocol version and evidence kind" % r["id"])
 	for r in report.results:
 		_expect(String(r["id"]) != "" and r["verdict"] in [AuditReport.PASS, AuditReport.WARN, AuditReport.FAIL, AuditReport.INFO, AuditReport.SKIP], "result %s has a valid verdict" % r["id"])
 	if bool(result["real_renderer"]):

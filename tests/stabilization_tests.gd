@@ -132,6 +132,8 @@ func run() -> void:
 	await _t_source_deleted()
 	await _t_tools_missing_dirs()
 	await _t_generators()
+	await _t_audit_report_verdicts()
+	await _t_audit_cancel_and_timeout()
 	await _t_random_sequences()
 	_wipe(ProjectSettings.globalize_path(ROOT))
 
@@ -601,3 +603,52 @@ func _t_random_sequences() -> void:
 		_expect(v["missing"] == 0 and v["modified"] == 0, "seed=%d: after recovery every exported file verifies (%s)" % [seed_value, v])
 		_expect(svc.get_status()["failed"] == 0 and svc.get_status()["pending"] == 0, "seed=%d: nothing left failed or pending" % seed_value)
 		svc.queue_free()
+
+
+func _t_audit_report_verdicts() -> void:
+	var r := AuditReport.new()
+	r.add_result("A", "a", "renderer", AuditReport.PASS, {})
+	r.add_result("B", "b", "renderer", AuditReport.CANCELLED, {})
+	_expect(r.summary()["overall"] == AuditReport.CANCELLED, "a cancelled test makes the audit CANCELLED, never PASS")
+	var r2 := AuditReport.new()
+	r2.add_result("A", "a", "renderer", AuditReport.PASS, {})
+	r2.add_result("B", "b", "renderer", AuditReport.ERROR, {})
+	_expect(r2.summary()["overall"] == AuditReport.ERROR, "a broken test makes the audit ERROR")
+	var r3 := AuditReport.new()
+	r3.add_result("A", "a", "renderer", AuditReport.SKIP, {})
+	_expect(r3.summary()["overall"] == AuditReport.INCOMPLETE, "no evidence is INCOMPLETE, never PASS")
+	r3.add_result("V18", "c", "renderer", AuditReport.PASS, {})
+	_expect(r3.get_result("V18")["evidence_kind"] == "gameplay" and r3.get_result("A")["evidence_kind"] == "synthetic", "gameplay and synthetic evidence are labelled")
+	r3.remove_result("A")
+	_expect(r3.get_result("A").is_empty(), "results can be replaced")
+	# Transactional ZIP: a failed write leaves nothing under the final name.
+	var blocked := ProjectSettings.globalize_path("user://ci_stab/zipdir_block")
+	DirAccess.make_dir_recursive_absolute(blocked)
+	_expect(r.write_zip(blocked) != OK and not FileAccess.file_exists(blocked + ".part"), "write_zip over an unwritable target fails cleanly without a .part")
+	# World diff: isolation breaches are described.
+	var d := VisualAudit.world_diff({"paused": false, "phase": 3, "root_children": 5}, {"paused": true, "phase": 3, "root_children": 9})
+	_expect(d.size() == 1 and String(d[0]).begins_with("paused"), "world_diff reports changed state and ignores node churn")
+
+
+func _t_audit_cancel_and_timeout() -> void:
+	# Headless: there is no real renderer, so every image test is SKIP; cancellation must still produce CANCELLED, not PASS.
+	var audit := VisualAudit.new()
+	add_child(audit)
+	audit.cancel()
+	var res: Dictionary = await audit.run("user://ci_stab/audit_cancel")
+	var rep: AuditReport = audit.report
+	var cancelled := 0
+	for x in rep.results:
+		if x["verdict"] == AuditReport.CANCELLED:
+			cancelled += 1
+	_expect(cancelled == 18, "a cancelled audit reports every test as CANCELLED (got %d)" % cancelled)
+	_expect(rep.summary()["overall"] == AuditReport.CANCELLED, "overall verdict CANCELLED")
+	_expect(int(res["write_error"]) == OK and FileAccess.file_exists(String(res["zip_path"])), "a cancelled audit still writes its (partial) ZIP")
+	# Unique names: two audits in the same millisecond window never collide.
+	var audit2 := VisualAudit.new()
+	add_child(audit2)
+	audit2.cancel()
+	var res2: Dictionary = await audit2.run("user://ci_stab/audit_cancel")
+	_expect(String(res2["zip_path"]) != String(res["zip_path"]), "consecutive audits get distinct file names")
+	audit.queue_free()
+	audit2.queue_free()

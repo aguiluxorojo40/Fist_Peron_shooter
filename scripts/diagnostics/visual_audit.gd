@@ -29,6 +29,12 @@ var _running := false
 var _steps: Array[Dictionary] = []
 var _current_title := ""
 var _pre_audit_perf := {}
+## Cancellation and per-step budget. A cancelled/timed-out step makes `_grab` return null and `_physics_frames` return at
+## once (steps already treat "no image" as SKIP), and its result is replaced by CANCELLED/ERROR: never by a PASS.
+var step_timeout_ms := 120000
+var _cancel_requested := false
+var _step_deadline_ms := 0
+var _step_timed_out := false
 
 
 func _process(delta: float) -> void:
@@ -36,10 +42,49 @@ func _process(delta: float) -> void:
 		_frame_ms.append(delta * 1000.0)
 
 
+## Stops the audit at the next frame; remaining tests are reported CANCELLED and the ZIP is still written (partial).
+func cancel() -> void:
+	_cancel_requested = true
+
+
+func _aborting() -> bool:
+	if _cancel_requested:
+		return true
+	if _step_deadline_ms > 0 and Time.get_ticks_msec() > _step_deadline_ms:
+		_step_timed_out = true
+		return true
+	return false
+
+
+## State a correct audit must leave untouched (it runs in its own SubViewport and never owns the game).
+func _world_snapshot() -> Dictionary:
+	var snap := {"paused": get_tree().paused, "time_scale": Engine.time_scale, "physics_ticks": Engine.physics_ticks_per_second,
+		"mouse_mode": int(Input.mouse_mode), "root_children": get_tree().root.get_child_count()}
+	if get_tree().root.has_node("GameState"):
+		snap["phase"] = int(get_tree().root.get_node("GameState").current_phase)
+	var players: Array = []
+	for n in get_tree().get_nodes_in_group("player"):
+		var h = n.get("health") if n.get("health") != null else (n.get("current_health") if n.get("current_health") != null else null)
+		players.append([str(n.get_path()), h])
+	snap["players"] = players
+	return snap
+
+
+static func world_diff(before: Dictionary, after: Dictionary) -> Array:
+	var diffs: Array = []
+	for k in before:
+		if k == "root_children":
+			continue  # the audit node itself and its viewport come and go; checked separately by the leak test
+		if before[k] != after.get(k):
+			diffs.append("%s: %s -> %s" % [k, before[k], after.get(k)])
+	return diffs
+
+
 ## Runs every test and writes the ZIP. Returns {zip_path, summary, clipboard, export_queued, real_renderer}.
 func run(out_dir: String = BASE_DIR) -> Dictionary:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_running = true
+	var world_before := _world_snapshot()
 	_pre_audit_perf = _snapshot_gameplay_perf()  # taken first: afterwards the audit's own load pollutes the numbers
 	_saved_mouse_mode = Input.mouse_mode
 	_build_viewport()
@@ -67,6 +112,9 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 	for i in _steps.size():
 		var st := _steps[i]
 		progress.emit("%d/%d  %s" % [i + 1, _steps.size(), st["title"]], null)
+		if _cancel_requested:
+			report.add_result(st["id"], st["title"], "renderer", AuditReport.CANCELLED, {}, "Auditoría cancelada antes de esta prueba: sin evidencia.")
+			continue
 		if bool(st["needs_image"]) and not _real_renderer and st["id"] != "V01":
 			report.add_result(st["id"], st["title"], "renderer", AuditReport.SKIP, {},
 				"Sin renderer real (headless/dummy): no se puede medir imagen. No se inventa ningun valor.")
@@ -75,14 +123,31 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 		await _clear_set()
 		_current_title = st["title"]
 		var fn: Callable = st["call"]
+		_step_timed_out = false
+		_step_deadline_ms = Time.get_ticks_msec() + step_timeout_ms
+		var t0 := Time.get_ticks_msec()
 		await fn.call()
+		var took := Time.get_ticks_msec() - t0
+		_step_deadline_ms = 0
+		if _step_timed_out or _cancel_requested:
+			report.remove_result(st["id"])
+			if _cancel_requested:
+				report.add_result(st["id"], st["title"], "renderer", AuditReport.CANCELLED, {}, "Cancelada durante la prueba: los datos parciales se descartan.")
+			else:
+				report.add_result(st["id"], st["title"], "renderer", AuditReport.ERROR, {"budget_ms": step_timeout_ms, "took_ms": took}, "La prueba superó su límite de %d ms y se abortó: no hay veredicto." % step_timeout_ms)
+		report.set_field(st["id"], "duration_ms", took)
 		if report.get_result(st["id"]).is_empty():
 			report.add_result(st["id"], st["title"], "renderer", AuditReport.FAIL, {},
 				"La prueba termino sin producir resultado (error de script: ver log_tail.txt).")
 	await _clear_set()
 	_add_frame_timing()
+	var world_after := _world_snapshot()
+	var drift := world_diff(world_before, world_after)
+	report.add_result("V19", "Aislamiento: la auditoría no modifica la partida", "input", AuditReport.PASS if drift.is_empty() else AuditReport.FAIL,
+		{"before": world_before, "after": world_after, "differences": drift}, "Compara pausa, fase, escala de tiempo, ratón y vida del jugador antes y después." if drift.is_empty() else "La auditoría dejó el juego distinto: " + "; ".join(PackedStringArray(drift)))
 	var out := await _finish(out_dir)
 	_running = false
+	_cancel_requested = false  # ready for a next run; a cancel() requested before run() was honoured above
 	return out
 
 
@@ -126,6 +191,8 @@ func _clear_set() -> void:
 
 ## Waits for the scene to settle, then reads the rendered frame back. This is the only source of image data.
 func _grab(settle_frames: int = 3) -> Image:
+	if _aborting():
+		return null
 	for i in settle_frames:
 		await get_tree().process_frame
 	await _after_draw()
@@ -171,6 +238,8 @@ func _keep(shot_name: String, img: Image) -> void:
 
 func _physics_frames(count: int) -> void:
 	for i in count:
+		if _aborting():
+			return
 		await get_tree().physics_frame
 
 
@@ -1248,11 +1317,12 @@ func _finish(out_dir: String) -> Dictionary:
 		EventBus.hud_refresh_requested.emit()  # sandbox nodes announced values; repaint the real HUD
 	var abs_dir := ProjectSettings.globalize_path(out_dir)
 	DirAccess.make_dir_recursive_absolute(abs_dir)
-	var stamp := Time.get_datetime_string_from_system().replace(":", "-").replace("T", "_")
-	var file_name := "visual_audit_%s.zip" % stamp
-	zip_path = abs_dir.path_join(file_name)
+	zip_path = DiagnosticTools.unique_path(out_dir, "visual_audit", "zip")  # ms stamp + counter: two audits never collide
 	var log_tail := "\n".join(LogService.get_recent_lines(300, true)) if get_tree().root.has_node("LogService") else "(LogService no disponible)"
 	var err := report.write_zip(zip_path, {"device.json": JSON.stringify(report.meta, "\t"), "log_tail.txt": log_tail})
+	if err != OK:
+		DirAccess.remove_absolute(zip_path)  # a half-written ZIP must never be picked up by the exporter
+		zip_path = ""
 	# Publishing to Download/FPS/ is the DiagnosticExport service's job (background, verified, numbered).
 	var export_queued := false
 	if err == OK and get_tree().root.has_node("DiagnosticExport"):
