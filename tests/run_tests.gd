@@ -22,6 +22,13 @@ func _ready() -> void:
 
 
 func _run() -> void:
+	# TEST_ONLY=nav|stab|export|native runs just that diagnostics suite (fast loop and mutation testing).
+	var only := OS.get_environment("TEST_ONLY")
+	if only != "":
+		await _test_diagnostic_export(only)
+		print("Tests: %d assertions, %d failures." % [_assertions, _failures])
+		get_tree().quit(1 if _failures > 0 else 0)
+		return
 	_test_game_phase_transitions()
 	_test_state_machine_lifecycle()
 	_test_save_document_round_trip()
@@ -796,25 +803,18 @@ func _test_engine_errors_are_logged() -> void:
 	overlay.free()
 
 
-func _test_diagnostic_export() -> void:
-	var suite: Node = preload("res://tests/diagnostic_export_tests.gd").new()
-	add_child(suite)
-	await suite.run()
-	_assertions += suite.assertions
-	_failures += suite.failures
-	suite.queue_free()
-	var native: Node = preload("res://tests/native_backend_tests.gd").new()
-	add_child(native)
-	await native.run()
-	_assertions += native.assertions
-	_failures += native.failures
-	native.queue_free()
-	var stab: Node = preload("res://tests/stabilization_tests.gd").new()
-	add_child(stab)
-	await stab.run()
-	_assertions += stab.assertions
-	_failures += stab.failures
-	stab.queue_free()
+func _test_diagnostic_export(only := "") -> void:
+	var suites := [["export", "res://tests/diagnostic_export_tests.gd"], ["native", "res://tests/native_backend_tests.gd"],
+		["stab", "res://tests/stabilization_tests.gd"], ["nav", "res://tests/navigation_ui_tests.gd"]]
+	for entry in suites:
+		if only != "" and only != entry[0]:
+			continue
+		var suite: Node = load(entry[1]).new()
+		add_child(suite)
+		await suite.run()
+		_assertions += suite.assertions
+		_failures += suite.failures
+		suite.queue_free()
 
 
 func _expect(condition: bool, description: String) -> void:

@@ -12,6 +12,7 @@ const BUTTON_HEIGHT := 64
 const FONT_BODY := 20
 const FONT_SMALL := 17
 const Nav = preload("res://scripts/core/navigation_controller.gd")
+const TouchList = preload("res://scripts/ui/touch_item_list.gd")
 
 const DIAG_SCREENS := [Nav.Screen.DIAGNOSTICS_HOME, Nav.Screen.AUDIT, Nav.Screen.HISTORY, Nav.Screen.SYSTEM_STATUS, Nav.Screen.ADVANCED, Nav.Screen.FILE_DETAILS]
 const TITLES := {
@@ -255,7 +256,7 @@ func _build_history(parent: Control) -> void:
 	page.add_theme_constant_override("separation", 8)
 	parent.add_child(page)
 	_pages[Nav.Screen.HISTORY] = page
-	_list = ItemList.new()
+	_list = TouchList.new()
 	_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_list.add_theme_font_size_override("font_size", FONT_BODY)
 	_list.select_mode = ItemList.SELECT_SINGLE
@@ -346,6 +347,10 @@ func select_sha(sha: String) -> void:
 			_selected_sha = sha
 			_update_actions()
 			return
+
+
+func is_open() -> bool:
+	return _root != null and _root.visible
 
 
 ## Opens the panel at its home page (from the pause menu).
