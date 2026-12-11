@@ -12,6 +12,12 @@ var phase_stats: Dictionary = {}
 var _since_report := 0.0
 var _warmup_remaining := WARMUP_SECONDS
 var _combat_until_usec := 0
+## Raw frame intervals (µs between consecutive `_process` runs, `Time.get_ticks_usec()`), the primary series of the
+## measurement spec (the engine `delta` is smoothed and is not a verdict source). A pause, resume, focus change or
+## profile change starts a NEW contiguous segment: `raw_segment()` only returns frames since the last such break.
+var _raw_us := PackedInt64Array()
+var _raw_start := 0  # first index of the current contiguous segment
+var _last_tick_usec := 0
 
 
 func _ready() -> void:
@@ -24,11 +30,22 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	var now := Time.get_ticks_usec()
+	var interval := now - _last_tick_usec if _last_tick_usec > 0 else 0
+	_last_tick_usec = now
 	if get_tree().paused:
+		_break_raw_segment()
 		return
 	if _warmup_remaining > 0.0:
 		_warmup_remaining = maxf(_warmup_remaining - delta, 0.0)
+		_break_raw_segment()
 		return
+	if interval > 0 and _raw_us.size() >= 0:
+		_raw_us.append(interval)
+		if _raw_us.size() > WINDOW_CAPACITY:
+			var drop := _raw_us.size() - WINDOW_CAPACITY
+			_raw_us = _raw_us.slice(drop)
+			_raw_start = maxi(_raw_start - drop, 0)
 	var frame_ms := delta * 1000.0
 	stats.add_frame(frame_ms)
 	var phase := _classify_phase()
@@ -37,6 +54,15 @@ func _process(delta: float) -> void:
 	if _since_report >= REPORT_INTERVAL_SEC:
 		_since_report = 0.0
 		log_summary("periodic")
+
+
+func _break_raw_segment() -> void:
+	_raw_start = _raw_us.size()
+
+
+## Frame intervals (µs) of the current contiguous gameplay segment (no pause/resume/focus/profile change inside).
+func raw_segment() -> PackedInt64Array:
+	return _raw_us.slice(_raw_start)
 
 
 func snapshot() -> Dictionary:
@@ -69,6 +95,8 @@ func snapshot() -> Dictionary:
 
 func reset_measurement(reason: String = "manual") -> void:
 	stats.clear()
+	_raw_us = PackedInt64Array()
+	_raw_start = 0
 	_reset_phase_stats()
 	_since_report = 0.0
 	_warmup_remaining = WARMUP_SECONDS

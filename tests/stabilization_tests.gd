@@ -5,6 +5,8 @@ extends Node
 
 const FakeGameState = preload("res://tests/fixtures/fake_game_state.gd")
 const ROOT := "user://ci_stab"
+const Profiler = preload("res://scripts/diagnostics/core/performance_profiler.gd")
+const DResult = preload("res://scripts/diagnostics/core/diagnostic_result.gd")
 
 var assertions := 0
 var failures := 0
@@ -134,6 +136,8 @@ func run() -> void:
 	await _t_generators()
 	await _t_audit_report_verdicts()
 	await _t_audit_cancel_and_timeout()
+	_t_profiler()
+	_t_result_schema()
 	await _t_random_sequences()
 	_wipe(ProjectSettings.globalize_path(ROOT))
 
@@ -652,3 +656,72 @@ func _t_audit_cancel_and_timeout() -> void:
 	_expect(String(res2["zip_path"]) != String(res["zip_path"]), "consecutive audits get distinct file names")
 	audit.queue_free()
 	audit2.queue_free()
+
+
+func _series(count: int, dt: int) -> PackedInt64Array:
+	var a := PackedInt64Array()
+	a.resize(count)
+	a.fill(dt)
+	return a
+
+
+func _t_profiler() -> void:
+	# 7200 frames x 16667 µs = 120.0 s: every decisive gate passes.
+	var r: Dictionary = Profiler.evaluate(_series(7200, 16667))
+	_expect(r["validity"] == "VALID", "profiler: 120 s valid")
+	_expect(r["verdict_decisive"] == "PASS", "profiler: steady 60fps PASS")
+	_expect(r["certification"] == "APPROVED_PROVISIONAL", "profiler: never CERTIFIED")
+	_expect(r["gates"]["G8"]["verdict"] == "NOT_MEASURED", "profiler: G8 not measured")
+	_expect(r["gates"]["G7b"]["verdict"] == "PASS", "profiler: G7b steady")
+	# Too short: INVALID_DURATION, never PASS, reports remaining time.
+	r = Profiler.evaluate(_series(600, 16667))
+	_expect(r["validity"] == "INVALID_DURATION" and r["verdict_decisive"] == "NOT_MEASURED", "profiler: short series not a verdict")
+	_expect(int(r["needed_us"]) == 115_000_000 - 600 * 16667, "profiler: needed_us exact")
+	_expect(Profiler.evaluate(PackedInt64Array())["validity"] == "INVALID_DURATION", "profiler: empty series")
+	# Non-positive interval invalidates.
+	var bad := _series(7200, 16667)
+	bad[10] = 0
+	_expect(Profiler.evaluate(bad)["validity"] == "INVALID_NONPOS", "profiler: zero interval invalid")
+	# Slow device: 30 fps (33333 µs) passes G2 (<=34330) but 20 fps fails.
+	_expect(Profiler.evaluate(_series(3600, 33333))["gates"]["G2"]["verdict"] == "PASS", "profiler: 30fps G2 pass")
+	var slow: Dictionary = Profiler.evaluate(_series(2400, 50000))
+	_expect(slow["verdict_decisive"] == "FAIL" and slow["gates"]["G2"]["verdict"] == "FAIL", "profiler: 20fps FAIL")
+	_expect(slow["certification"] == "NONE", "profiler: FAIL not certified")
+	# Percentile: nearest-rank (p*n+99)//100 on 1..100 -> P95 = 95, P99 = 99.
+	var seq := PackedInt64Array()
+	for i in range(1, 101):
+		seq.append(i)
+	_expect(Profiler.percentile_us(seq, 95) == 95 and Profiler.percentile_us(seq, 99) == 99, "profiler: percentile rank")
+	# A streak of 4 slow frames (>34330) in a fast series: REVIEW on G6, not PASS.
+	var st := _series(7200, 16667)
+	for i in 4:
+		st[100 + i] = 40000
+	r = Profiler.evaluate(st)
+	_expect(r["gates"]["G6"]["longest_streak"] == 4 and r["gates"]["G6"]["verdict"] == "REVIEW", "profiler: streak 4 REVIEW")
+	_expect(r["verdict_decisive"] == "REVIEW" and r["certification"] == "NONE", "profiler: REVIEW overall")
+	# One 150 ms frame: G5 FAIL.
+	var sv := _series(7200, 16667)
+	sv[500] = 150000
+	_expect(Profiler.evaluate(sv)["gates"]["G5"]["verdict"] == "FAIL", "profiler: severe hitch G5")
+	# Invalidating event inside the series invalidates; an unrelated event does not.
+	r = Profiler.evaluate(_series(7200, 16667), [{"name": "PAUSE", "t_us": 5_000_000}])
+	_expect(r["validity"] == "INVALID_EVENT" and r["verdict_decisive"] == "NOT_MEASURED", "profiler: PAUSE invalidates")
+	r = Profiler.evaluate(_series(7200, 16667), [{"name": "NOTE", "t_us": 5_000_000}])
+	_expect(r["validity"] == "VALID", "profiler: neutral event ok")
+
+
+func _t_result_schema() -> void:
+	var r: Dictionary = DResult.make("X1", "t", DResult.PASS)
+	_expect(r["verdict"] == DResult.SKIP and DResult.is_valid(r), "result: PASS without evidence -> SKIP")
+	r = DResult.make("X2", "t", DResult.PASS, {"evidence": ["a.png"]})
+	_expect(r["verdict"] == DResult.PASS and DResult.is_valid(r), "result: PASS with evidence")
+	r = DResult.make("X3", "t", "BOGUS")
+	_expect(r["verdict"] == DResult.ERROR, "result: unknown verdict -> ERROR")
+	var p: Dictionary = DResult.make("P", "t", DResult.PASS, {"samples": 5})
+	var sk: Dictionary = DResult.make("S", "t", DResult.SKIP)
+	_expect(DResult.overall([p]) == "PASS", "overall: all pass")
+	_expect(DResult.overall([p, sk]) == "INCONCLUSIVE", "overall: skip is never PASS")
+	_expect(DResult.overall([]) == "INCONCLUSIVE", "overall: empty is never PASS")
+	_expect(DResult.overall([p, DResult.make("F", "t", DResult.FAIL)]) == "FAIL", "overall: fail")
+	_expect(DResult.overall([p, DResult.make("E", "t", DResult.ERROR), DResult.make("F", "t", DResult.FAIL)]) == "ERROR", "overall: error over fail")
+	_expect(DResult.overall([p, DResult.make("C", "t", DResult.CANCELLED)]) == "CANCELLED", "overall: cancelled")
