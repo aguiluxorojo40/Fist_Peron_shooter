@@ -806,7 +806,7 @@ func _test_engine_errors_are_logged() -> void:
 func _test_diagnostic_export(only := "") -> void:
 	var suites := [["export", "res://tests/diagnostic_export_tests.gd"], ["native", "res://tests/native_backend_tests.gd"],
 		["stab", "res://tests/stabilization_tests.gd"], ["nav", "res://tests/navigation_ui_tests.gd"],
-		["godot", "res://tests/native_godot_tests.gd"]]
+		["godot", "res://tests/native_godot_tests.gd"], ["flash", "res://tests/flash_instrument_tests.gd"]]
 	for entry in suites:
 		if only != "" and only != entry[0]:
 			continue

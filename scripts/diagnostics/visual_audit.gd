@@ -13,6 +13,9 @@ const BASE_DIR := "user://visual_audit"
 const PLAYER_SCENE := "res://scenes/player/player.tscn"
 const MAIN_SCENE := "res://scenes/boot/main.tscn"
 const MAX_WIDTH := 1280
+const SEQ_MAX_FRAMES := 90        # hard bound of the post-shot capture sequence
+const SEQ_DETAIL_FRAMES := 8      # frames after the shot that also measure impact / tracer / whole frame
+const SEQ_CALM_FRAMES := 3        # inactive frames required after the effect before stopping
 const MARKER_TOL := 0.2
 const REF_FOV := 75.0
 
@@ -20,14 +23,21 @@ var report := AuditReport.new()
 var zip_path := ""
 
 var _viewport: SubViewport
+## When not empty, only these test ids run (instrument calibration / repeatability runs). Empty = the full audit.
+var only_ids := PackedStringArray()
+## Extra files for the report ZIP (original measurement series), keyed by ZIP path.
+var _extra_files := {}
 var _set: Node3D
 var _size := Vector2i(1280, 720)
 var _real_renderer := false
 var _saved_mouse_mode: Input.MouseMode = Input.MOUSE_MODE_VISIBLE
-var _frame_ms := PackedFloat32Array()
+## Real intervals between consecutive _process calls, integer microseconds (monotonic clock), not the smoothed delta.
+var _frame_us := PackedInt64Array()
+var _last_tick_us := 0
 var _running := false
 var _steps: Array[Dictionary] = []
 var _current_title := ""
+const Flash = preload("res://scripts/diagnostics/core/flash_timeline.gd")
 const Profiler = preload("res://scripts/diagnostics/core/performance_profiler.gd")
 var _pre_audit_perf := {}
 ## Cancellation and per-step budget. A cancelled/timed-out step makes `_grab` return null and `_physics_frames` return at
@@ -40,7 +50,12 @@ var _step_timed_out := false
 
 func _process(delta: float) -> void:
 	if _running:
-		_frame_ms.append(delta * 1000.0)
+		var now := Time.get_ticks_usec()
+		if _last_tick_us > 0:
+			_frame_us.append(now - _last_tick_us)
+		_last_tick_us = now
+	else:
+		_last_tick_us = 0
 
 
 ## Stops the audit at the next frame; remaining tests are reported CANCELLED and the ZIP is still written (partial).
@@ -112,6 +127,8 @@ func run(out_dir: String = BASE_DIR) -> Dictionary:
 	]
 	for i in _steps.size():
 		var st := _steps[i]
+		if not only_ids.is_empty() and not only_ids.has(String(st["id"])) and st["id"] != "V01":  # V01 proves the renderer is real
+			continue
 		progress.emit("%d/%d  %s" % [i + 1, _steps.size(), st["title"]], null)
 		if _cancel_requested:
 			report.add_result(st["id"], st["title"], "renderer", AuditReport.CANCELLED, {}, "Auditoría cancelada antes de esta prueba: sin evidencia.")
@@ -1076,54 +1093,119 @@ func _v09_shot_feedback() -> void:
 	await _physics_frames(8)
 	var cam := _player_camera(p)
 	var weapon := p.get_node("Head/Camera3D/PulseRifle") as HitscanWeapon
+	var flash := _find_flash(p)
 	var dry_events: Array[int] = [0]
 	weapon.dry_fired.connect(func() -> void: dry_events[0] += 1)
-	var a1 := await _grab()
-	var a2 := await _grab()
-	var baseline := ImageProbe.diff_fraction(a1, a2, 0.02, 2)
+	# --- reference frames (no shot): baseline luminance and noise of the measurement regions ---
 	var muzzle_px := _muzzle_screen_position(p, cam)
 	var impact_px := Vector2(float(_size.x) * 0.5, float(_size.y) * 0.5)  # crosshair: the ray hits the wall here
-	var ammo_before := weapon.magazine_ammo
-	weapon.fire()
-	var b := await _grab(0)
-	var c := await _grab(2)
-	var ammo_after := weapon.magazine_ammo
 	var flash_rect := Rect2i(int(muzzle_px.x) - 70, int(muzzle_px.y) - 70, 140, 140)
+	var wide_rect := Rect2i(int(muzzle_px.x) - 210, int(muzzle_px.y) - 210, 420, 420)
 	var impact_rect := Rect2i(int(impact_px.x) - 45, int(impact_px.y) - 45, 90, 90)
-	var flash_gain := ImageProbe.luma(ImageProbe.mean_color(b, flash_rect, 2)) - ImageProbe.luma(ImageProbe.mean_color(a1, flash_rect, 2))
-	var flash_diff := ImageProbe.diff_fraction_in(a1, b, flash_rect, 0.05)
-	var impact_diff := maxf(ImageProbe.diff_fraction_in(a1, b, impact_rect, 0.05), ImageProbe.diff_fraction_in(a1, c, impact_rect, 0.05))
 	var tracer_rect := Rect2i(int(minf(muzzle_px.x, impact_px.x)), int(minf(muzzle_px.y, impact_px.y)), int(absf(impact_px.x - muzzle_px.x)) + 1, int(absf(impact_px.y - muzzle_px.y)) + 1)
-	var tracer_diff := maxf(ImageProbe.diff_fraction_in(a1, b, tracer_rect, 0.05), ImageProbe.diff_fraction_in(a1, c, tracer_rect, 0.05))
-	var whole := maxf(ImageProbe.diff_fraction(a1, b, 0.02, 2), ImageProbe.diff_fraction(a1, c, 0.02, 2))
+	var refs: Array[Image] = []
+	for i in 3:
+		var r := await _grab(1 if i > 0 else 3)
+		if r != null:
+			refs.append(r)
+	var samples: Array = []
+	var ctx := {"fire_t_us": 0, "activated": false, "effect_duration_us": int(round((flash.duration if flash != null else 0.06) * 1e6)),
+		"baseline_noise": 0.0, "roi_inside": Rect2i(Vector2i.ZERO, _size).has_point(Vector2i(muzzle_px)), "ref_draws": refs.size()}
+	var a1: Image = refs[0] if not refs.is_empty() else null
+	var base_luma := 0.0
+	var base_wide := 0.0
+	var baseline := 0.0
+	if a1 != null:
+		for r in refs:
+			base_luma += ImageProbe.luma(ImageProbe.mean_color(r, flash_rect, 2)) / refs.size()
+			base_wide += ImageProbe.luma(ImageProbe.mean_color(r, wide_rect, 2)) / refs.size()
+		for i in range(1, refs.size()):
+			baseline = maxf(baseline, ImageProbe.diff_fraction(refs[0], refs[i], 0.02, 2))
+		ctx["baseline_noise"] = baseline
+	var ammo_before := weapon.magazine_ammo
+	var t_fire := Time.get_ticks_usec()
+	ctx["fire_t_us"] = t_fire
+	weapon.fire()
+	var t_after_fire := Time.get_ticks_usec()
+	ctx["activated"] = flash != null and flash.is_playing()
+	var ammo_after := weapon.magazine_ammo
+	# --- sequence: one sample per DRAWN frame, covering the effect and what follows it (no retries, no resampling) ---
+	var best_img: Image = null
+	var first_img: Image = null
+	var best_gain := -1.0
+	var calm := 0
+	var impact_diff := 0.0
+	var tracer_diff := 0.0
+	var whole := 0.0
+	while samples.size() < SEQ_MAX_FRAMES and a1 != null and not _aborting():
+		var cap := await _capture_frame(flash)
+		if not bool(cap["drawn"]) or cap["img"] == null:
+			break
+		var img: Image = cap["img"]
+		var gain := ImageProbe.luma(ImageProbe.mean_color(img, flash_rect, 2)) - base_luma
+		var m := {"phase": "post", "t_us": int(cap["t_us"]), "t_rel_us": int(cap["t_us"]) - t_fire, "engine_frame": int(cap["engine_frame"]), "draw_id": int(cap["draw_id"]),
+			"active": bool(cap["active"]), "light": float(cap["light"]), "luma": base_luma + gain, "gain": gain,
+			"diff": ImageProbe.diff_fraction_in(a1, img, flash_rect, 0.05),
+			"wide_gain": ImageProbe.luma(ImageProbe.mean_color(img, wide_rect, 2)) - base_wide,
+			"impact_diff": 0.0, "tracer_diff": 0.0}
+		if samples.size() < SEQ_DETAIL_FRAMES:  # the large regions are measured only where impact/tracer can live (cost bound)
+			m["impact_diff"] = ImageProbe.diff_fraction_in(a1, img, impact_rect, 0.05)
+			m["tracer_diff"] = ImageProbe.diff_fraction_in(a1, img, tracer_rect, 0.05)
+			impact_diff = maxf(impact_diff, float(m["impact_diff"]))
+			tracer_diff = maxf(tracer_diff, float(m["tracer_diff"]))
+			whole = maxf(whole, ImageProbe.diff_fraction(a1, img, 0.02, 4))
+		samples.append(m)
+		if first_img == null:
+			first_img = img
+		if gain > best_gain:
+			best_gain = gain
+			best_img = img
+		calm = 0 if bool(cap["active"]) else calm + 1
+		if calm >= SEQ_CALM_FRAMES and int(m["t_rel_us"]) >= int(ctx["effect_duration_us"]) * 2:
+			break
+	var judged: Dictionary = Flash.evaluate(samples, ctx)
+	var prov := {"fps_cap": Engine.max_fps, "viewport_px": str(_size), "weapon_viewport_px": str(_weapon_viewport_size(p)), "muzzle_px": str(muzzle_px),
+		"flash_roi": str(flash_rect), "wide_roi": str(wide_rect), "impact_roi": str(impact_rect), "tracer_roi": str(tracer_rect),
+		"effect_duration_us": ctx["effect_duration_us"], "fire_to_return_us": t_after_fire - t_fire, "activated_after_fire": ctx["activated"],
+		"baseline_luma": "%.5f" % base_luma, "baseline_noise": "%.5f" % baseline, "thresholds": "gain>=%.3f diff>noise+%.3f" % [Flash.GAIN_MIN, Flash.DIFF_MARGIN],
+		"renderer": RenderingServer.get_current_rendering_driver_name(), "flash_node": String(flash.get_path()) if flash != null else "NONE"}
+	_extra_files["V09_timeline.csv"] = Flash.to_csv(samples, prov)
 	_keep("V09_before_shot", a1)
-	_keep("V09_frame_after_shot", b)
-	_keep("V09_two_frames_after_shot", c)
+	_keep("V09_first_frame_after_shot", first_img)
+	_keep("V09_peak_flash_frame", best_img)
 	# dry fire: the image must not change, the dry event must fire
 	var settled := await _grab(20)
 	weapon.magazine_ammo = 0
 	weapon._next_dry_time_usec = 0
 	weapon.fire()
 	var dry := await _grab(0)
-	var dry_diff := ImageProbe.diff_fraction(settled, dry, 0.02, 2)
+	var dry_diff := ImageProbe.diff_fraction(settled, dry, 0.02, 2) if settled != null and dry != null else 0.0
 	var details := {
 		"ammo_before": ammo_before, "ammo_after": ammo_after, "shot_registered_by_logic": ammo_after < ammo_before,
 		"baseline_noise_changed_pixel_fraction": baseline,
-		"muzzle_screen_px": str(muzzle_px),
-		"flash_region_luma_gain": flash_gain, "flash_region_changed_fraction": flash_diff,
+		"muzzle_screen_px": str(muzzle_px), "weapon_viewport_px": str(_weapon_viewport_size(p)),
+		"flash_class": judged["class"], "flash_cause": judged["cause"], "flash_frame_rate_dependent": judged["frame_rate_dependent"],
+		"flash_samples": judged["samples"], "flash_active_samples": judged["active_samples"], "flash_peak_gain": judged["peak_gain"],
+		"flash_peak_gain_t_rel_us": judged["peak_gain_t_rel_us"], "frame_interval_median_us": judged["median_interval_us"], "capture_window_us": judged["window_us"],
+		"flash_region_luma_gain": judged["peak_gain"], "flash_region_changed_fraction": judged.get("peak_diff", 0.0),
 		"impact_region_changed_fraction": impact_diff, "tracer_region_changed_fraction": tracer_diff,
 		"whole_frame_changed_fraction": whole,
 		"dry_fire_event_received": dry_events[0] == 1, "dry_fire_changed_fraction": dry_diff,
 	}
 	var failures := PackedStringArray()
 	var warnings := PackedStringArray()
+	var invalid := PackedStringArray()
 	if ammo_after >= ammo_before:
 		failures.append("el disparo no se registro")
-	if flash_gain < 0.01 or flash_diff <= baseline + 0.002:
-		failures.append("fogonazo no visible en la boca")
-	if impact_diff <= baseline + 0.002:
+	var cls := String(judged["class"])
+	var flash_verdict := Flash.verdict_for(cls)
+	if flash_verdict == "SKIP":
+		invalid.append("captura del fogonazo no valida (%s: %s)" % [cls, judged["cause"]])
+	elif flash_verdict == "FAIL":
+		failures.append("fogonazo: %s%s" % [judged["cause"], " [dependiente de la frecuencia de frames]" if bool(judged["frame_rate_dependent"]) else ""])
+	if samples.size() >= Flash.MIN_SAMPLES and impact_diff <= baseline + 0.002:
 		failures.append("impacto no visible en la superficie")
-	if tracer_diff <= baseline + 0.002:
+	if samples.size() >= Flash.MIN_SAMPLES and tracer_diff <= baseline + 0.002:
 		warnings.append("tracer no detectado")
 	if dry_events[0] != 1:
 		failures.append("disparo seco sin evento")
@@ -1131,14 +1213,64 @@ func _v09_shot_feedback() -> void:
 		failures.append("el disparo seco cambia la imagen")
 	var verdict := AuditReport.PASS
 	var suspect := "feedback"
-	var note := "Se dispara por la interfaz interna y se compara la imagen real por regiones (boca del arma, superficie alcanzada, trayectoria) antes y despues; el disparo seco no debe cambiar nada."
+	var note := "Se dispara por la interfaz interna y se capturan TODOS los frames dibujados desde el disparo (marcas de tiempo monotonicas, estado del efecto al dibujar); el fogonazo se juzga sobre la secuencia, sin reintentos. Disparo seco: la imagen no debe cambiar."
 	if not failures.is_empty():
 		verdict = AuditReport.FAIL
-		note = "Fallos: %s. Municion %d -> %d, %.4f%% de pixeles cambian (ruido base %.4f%%)." % [", ".join(failures), ammo_before, ammo_after, whole * 100.0, baseline * 100.0]
+		note = "Fallos: %s. Municion %d -> %d, %d frames dibujados analizados (ruido base %.4f%%)." % [", ".join(failures), ammo_before, ammo_after, samples.size(), baseline * 100.0]
+	elif not invalid.is_empty():
+		verdict = AuditReport.SKIP
+		suspect = "instrument"
+		note = "INCONCLUSA: %s. No es un fallo del juego ni un PASS; no se reintenta." % "; ".join(invalid)
 	elif not warnings.is_empty():
 		verdict = AuditReport.WARN
 		note = "Avisos: %s." % ", ".join(warnings)
 	report.add_result("V09", "Feedback visual del disparo", suspect, verdict, details, note)
+
+
+func _find_flash(root: Node) -> MuzzleFlash:
+	if root is MuzzleFlash:
+		return root as MuzzleFlash
+	for child in root.get_children():
+		var f := _find_flash(child)
+		if f != null:
+			return f
+	return null
+
+
+## Size of the viewport that renders the weapon (its own SubViewport, ADR-0013); the muzzle is projected in ITS pixels.
+func _weapon_viewport_size(p: PlayerController) -> Vector2:
+	var weapon_cam := p.find_child("WeaponCamera", true, false) as Camera3D
+	return Vector2(weapon_cam.get_viewport().size) if weapon_cam != null and weapon_cam.get_viewport() != null else Vector2(_size)
+
+
+## One drawn frame: the effect state is read INSIDE frame_post_draw (what was actually rendered), with a monotonic
+## timestamp and the render/engine frame counters; then the image is read back. {drawn: false} if no draw arrives.
+func _capture_frame(flash: MuzzleFlash) -> Dictionary:
+	var st := {"drawn": false, "active": false, "light": 0.0, "t_us": 0, "draw_id": 0, "engine_frame": 0, "img": null}
+	var on_draw := func() -> void:
+		st["drawn"] = true
+		st["t_us"] = Time.get_ticks_usec()
+		st["draw_id"] = Engine.get_frames_drawn()
+		st["engine_frame"] = Engine.get_process_frames()
+		if flash != null and is_instance_valid(flash):
+			st["active"] = flash.is_playing()
+			var l := flash.get_node_or_null("Light") as OmniLight3D
+			st["light"] = l.light_energy if l != null else 0.0
+	RenderingServer.frame_post_draw.connect(on_draw, CONNECT_ONE_SHOT)
+	var waited := 0
+	while not bool(st["drawn"]) and waited < 8:
+		await get_tree().process_frame
+		waited += 1
+	if RenderingServer.frame_post_draw.is_connected(on_draw):
+		RenderingServer.frame_post_draw.disconnect(on_draw)
+	if bool(st["drawn"]):
+		var tex := _viewport.get_texture()
+		var img: Image = tex.get_image() if tex != null else null
+		if img != null and not img.is_empty():
+			if img.get_format() != Image.FORMAT_RGBA8:
+				img.convert(Image.FORMAT_RGBA8)
+			st["img"] = img
+	return st
 
 
 ## Screen position of the muzzle in the sandbox viewport. The muzzle node lives under the weapon or its viewmodel.
@@ -1149,7 +1281,7 @@ func _muzzle_screen_position(p: PlayerController, cam: Camera3D) -> Vector2:
 	var view_cam := muzzle.get_viewport().get_camera_3d()
 	var weapon_cam := p.find_child("WeaponCamera", true, false) as Camera3D
 	if weapon_cam != null:
-		return weapon_cam.unproject_position(muzzle.global_position)
+		return Flash.to_host_px(weapon_cam.unproject_position(muzzle.global_position), Vector2(weapon_cam.get_viewport().size), Vector2(_size))
 	return (view_cam if view_cam != null else cam).unproject_position(muzzle.global_position)
 
 
@@ -1277,29 +1409,41 @@ func _v12_game_scene() -> void:
 # --------------------------------------------------------------------------------------------------
 
 func _add_frame_timing() -> void:
-	var samples: Array[float] = []
-	for i in range(5, _frame_ms.size()):
-		samples.append(_frame_ms[i])
-	if samples.is_empty():
+	var raw := PackedInt64Array()
+	for i in range(5, _frame_us.size()):  # the first frames include scene start-up
+		raw.append(_frame_us[i])
+	if raw.is_empty():
 		report.add_result("V13", "Tiempo de frame durante la auditoria", "renderer", AuditReport.SKIP, {}, "Sin muestras.")
 		return
-	samples.sort()
-	var sum := 0.0
-	for s in samples:
-		sum += s
-	var avg := sum / samples.size()
-	var p95: float = samples[int(floor(samples.size() * 0.95))] if samples.size() > 1 else samples[0]
+	var sorted := raw.duplicate()
+	sorted.sort()
+	var sum := 0
+	for v in raw:
+		sum += v
+	var avg_us := sum / raw.size()
+	var p95_us := Profiler.percentile_us(sorted, 95)  # nearest-rank, same function as PerformanceProfiler / V17
 	var verdict := AuditReport.INFO
-	var note := "Mide el coste de la propia auditoria (3D + capturas). Informativo."
+	var note := "Mide el coste de la propia auditoria (3D + capturas), con intervalos enteros en microsegundos del reloj monotonico. Informativo."
 	if _is_software_renderer():
 		note += " Render por software: no es representativo de ningun telefono."
-	elif avg > 33.0:
+	elif avg_us > 33000:
 		verdict = AuditReport.WARN
 		note += " Media por encima de 33 ms: el dispositivo rinde por debajo de 30 FPS."
+	var csv := PackedStringArray(["# V13 frame intervals during the audit (monotonic clock, integer microseconds, first 5 frames dropped)", "sample,interval_us"])
+	for i in raw.size():
+		csv.append("%d,%d" % [i, raw[i]])
+	_extra_files["V13_intervals_us.csv"] = "\n".join(csv) + "\n"
 	report.add_result("V13", "Tiempo de frame durante la auditoria", "renderer", verdict, {
-		"frames_sampled": samples.size(), "avg_ms": avg, "p95_ms": p95, "max_ms": samples[samples.size() - 1],
-		"avg_fps": 1000.0 / maxf(avg, 0.001),
+		"frames_sampled": raw.size(), "avg_us": avg_us, "p95_us": p95_us, "max_us": sorted[sorted.size() - 1],
+		"avg_ms": float(avg_us) / 1000.0, "p95_ms": float(p95_us) / 1000.0, "max_ms": float(sorted[sorted.size() - 1]) / 1000.0,
+		"avg_fps": 1e6 / maxf(float(avg_us), 1.0),
 	}, note)
+
+
+func _merged_extras(base: Dictionary) -> Dictionary:
+	var d := base.duplicate()
+	d.merge(_extra_files, true)
+	return d
 
 
 func _release_inputs() -> void:
@@ -1322,7 +1466,7 @@ func _finish(out_dir: String) -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(abs_dir)
 	zip_path = DiagnosticTools.unique_path(out_dir, "visual_audit", "zip")  # ms stamp + counter: two audits never collide
 	var log_tail := "\n".join(LogService.get_recent_lines(300, true)) if get_tree().root.has_node("LogService") else "(LogService no disponible)"
-	var err := report.write_zip(zip_path, {"device.json": JSON.stringify(report.meta, "\t"), "log_tail.txt": log_tail})
+	var err := report.write_zip(zip_path, _merged_extras({"device.json": JSON.stringify(report.meta, "\t"), "log_tail.txt": log_tail}))
 	if err != OK:
 		DirAccess.remove_absolute(zip_path)  # a half-written ZIP must never be picked up by the exporter
 		zip_path = ""
@@ -1530,7 +1674,13 @@ func _v17_gameplay_perf() -> void:
 		}, "Muestra insuficiente (%s): se requieren al menos 115 s de juego continuo. No se emite PASS con sesiones cortas." % ev["validity"])
 		return
 	var g: Dictionary = ev["gates"]
-	var verdict := AuditReport.PASS if ev["verdict_decisive"] == "PASS" else AuditReport.WARN
+	# Same mapping as the orchestrator's PERF step: PASS / REVIEW -> WARN / anything else -> FAIL (a failed gate is never softened).
+	var verdict := AuditReport.PASS if ev["verdict_decisive"] == "PASS" else (AuditReport.WARN if ev["verdict_decisive"] == "REVIEW" else AuditReport.FAIL)
+	var dts: PackedInt64Array = seg.get("dts", PackedInt64Array())
+	var csv := PackedStringArray(["# V17 gameplay frame intervals (monotonic clock, integer microseconds)", "# source: %s" % seg.get("source", ""), "sample,interval_us"])
+	for i in dts.size():
+		csv.append("%d,%d" % [i, dts[i]])
+	_extra_files["V17_intervals_us.csv"] = "\n".join(csv) + "\n"
 	var details := {"gates": g, "quality_profile": str(GameSettings.quality), "source": seg.get("source", ""), "certification": ev["certification"], "spec": ev["spec"]}
 	var note := "Juego medido %.1f s en %d frames: P95 %.2f ms, P99 %.2f ms, racha lenta maxima %d. Veredicto %s (%s). Perfil %s." % [
 		float(ev["T_us"]) / 1e6, int(ev["n"]), float(g["G2"]["p95_us"]) / 1000.0, float(g["G3"]["p99_us"]) / 1000.0, int(g["G6"]["longest_streak"]),

@@ -15,6 +15,11 @@ class SlowBackend extends FilesystemExportBackend:
 			OS.delay_msec(delay_ms)
 		return super.write_file(dir, name, source_path, mime, expected_sha, cancel)
 
+class FailingBackend extends FilesystemExportBackend:
+	func write_file(_dir: String, _name: String, _source_path: String, _mime: String, _expected_sha: String, _cancel: Callable) -> Dictionary:
+		return {"ok": false, "error": "disk_full"}
+
+
 var assertions := 0
 var failures := 0
 var _n := 0
@@ -156,6 +161,7 @@ func run() -> void:
 	await _t_history_sizes()
 	await _t_rapid_presses()
 	await _t_close_during_task()
+	await _t_export_card_follows_states()
 	await _t_lifecycle()
 	await _t_action_reasons()
 	await _t_navigator_rules()
@@ -426,6 +432,48 @@ func _t_rapid_presses() -> void:
 	_expect(Navigator.current == Nav.Screen.PAUSE and get_tree().paused, "repeated Back taps stop at the pause menu")
 	await _teardown(o)
 	svc.queue_free()
+
+
+## The pause-menu export card must track the REAL export: every state the service goes through reaches the screen, in
+## order, ends on "exportada y verificada", and shows the failure (not a stale success) when the backend fails.
+func _t_export_card_follows_states() -> void:
+	var c := _case()
+	var path := _va(c, "2026-12-09_05-00-00", "card audit")
+	var be := SlowBackend.new(String(c["public"]))
+	be.delay_ms = 150
+	var svc := _svc(c, be)
+	var o := await _overlay(svc)
+	var state := o.get_node("Center/Panel/ExportCard/ExportState") as Label
+	o.track_audit(path)
+	_expect(state.text.begins_with("AUDITORÍA GENERADA") or state.text.begins_with("EXPORTACIÓN PENDIENTE"), "before the job the card says the file is not exported yet (%s)" % state.text)
+	var seen: Array[String] = [state.text]
+	svc.request_scan()
+	var guard := 0
+	while svc.is_busy() and guard < 200:
+		await _frames(1)
+		if seen[seen.size() - 1] != state.text:
+			seen.append(state.text)
+		guard += 1
+	await _frames(3)
+	if seen[seen.size() - 1] != state.text:
+		seen.append(state.text)
+	_expect(state.text.begins_with("EXPORTADA Y VERIFICADA"), "the card ends on 'exported and verified' (%s)" % state.text)
+	_expect(seen.size() >= 2 and not seen[0].begins_with("EXPORTADA"), "the card changed while the export ran (%d distinct states: %s)" % [seen.size(), str(seen)])
+	_expect(state.get_theme_color("font_color") == PauseOverlay.COLOR_OK, "the card turns to the OK colour on success")
+	# Failure path: a backend that refuses to write must surface an error, never leave a stale success/pending text.
+	var c2 := _case()
+	var path2 := _va(c2, "2026-12-09_06-00-00", "card audit failing")
+	var bad := FailingBackend.new(String(c2["public"]))
+	var svc2 := _svc(c2, bad)
+	o.set_export_service(svc2)
+	o.track_audit(path2)
+	svc2.request_scan()
+	await svc2.wait_idle()
+	await _frames(3)
+	_expect(state.text.begins_with("ERROR DE EXPORTACIÓN") and state.get_theme_color("font_color") == PauseOverlay.COLOR_BAD, "a failed export shows the error and the error colour (%s)" % state.text)
+	await _teardown(o)
+	svc.queue_free()
+	svc2.queue_free()
 
 
 func _t_close_during_task() -> void:

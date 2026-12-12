@@ -14,6 +14,11 @@ func _run() -> void:
 		if arg.begins_with("--out="):
 			out_dir = arg.trim_prefix("--out=")
 	var audit := VisualAudit.new()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--only="):
+			audit.only_ids = PackedStringArray(arg.trim_prefix("--only=").split(","))
+		elif arg.begins_with("--max-fps="):
+			Engine.max_fps = int(arg.trim_prefix("--max-fps="))  # real frame-rate cap for calibration runs
 	add_child(audit)
 	var result: Dictionary = await audit.run(out_dir)
 	for r in audit.report.results:
