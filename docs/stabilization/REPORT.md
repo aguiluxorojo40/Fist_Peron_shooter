@@ -20,14 +20,14 @@ Entorno de las pruebas: Godot 4.7.2 en Linux (headless para lógica; Xvfb + Mesa
 | Origen ambiguo, procedencia (sintético A→B, ZIP válido ≠ auditoría completa), portapapeles sin ruta privada | PASS | idem |
 | ZIP atómico, nombres únicos, directorios ausentes | PASS | idem |
 | Auditoría: ERROR/CANCELLED, tiempo límite por paso, cancelación, V19 aislamiento | PASS (lógica); límite: el tiempo límite solo actúa en los puntos `_grab`/`_physics_frames` | idem |
-| Perfilador G1–G6 decisivos, G7 informativos, G8 NOT_MEASURED | PASS con vectores calculados a mano | idem |
+| Perfilador G1–G6 decisivos, G7 informativos, G8 NOT_MEASURED | PASS con vectores calculados a mano; se ejecuta además con juego real guionizado (§ matriz 6) | idem |
 | Esquema de resultados: PASS sin evidencia → SKIP; ausencia nunca PASS | PASS | idem |
 | Diagnóstico completo de 9 pasos (cancelación, reentrada, fallos por paso) | PASS con colaboradores falsos; **NOT TESTED** con la auditoría real encadenada | idem |
 | Secuencias aleatorias con semilla + invariantes (semillas 11, 4242, 90210, 20260101) | PASS | idem |
 | Resistencia: 60 diagnósticos, 25 verify/selftest, 40 auditorías exportadas sin crecimiento de nodos/huérfanos | PASS | `_t_endurance` |
 | Mutaciones | 36 mutaciones, 36 KILLED, 0 BROKEN (34 en la pasada completa + 2 corregidas y re-ejecutadas) | `tools/ci/mutation_tests.py` |
 | Suite completa | PASS: 5541 aserciones, 0 fallos (suelo CI 5500) | `tools/ci/run_tests.sh` |
-| Auditoría real (render software) | PASS: 20 resultados, V17 SKIP (necesita ≥115 s de juego), V19 PASS | `tools/audit/run_audit.tscn` |
+| Auditoría real (render software) | PASS: 20 resultados, V17 SKIP (necesita ≥115 s de juego), V19 PASS | `scenes/diagnostics/visual_audit_cli.tscn` |
 | Capturas reales | PASS (render software, 1280×720 y 1600×720, 7 pantallas) | `tools/screenshots/tour.tscn`, subidas por CI como artefacto |
 | Plugin nativo Java, MediaStore, compartir/abrir carpeta en Android | NOT TESTED en esta fase (sin cambios en Java; CI `android-plugin.yml` no se ha ejecutado sobre esta rama) | — |
 | Minimizar/recuperar foco con exportación en curso en dispositivo | NOT TESTED (lógica del navegador probada en escritorio) | — |
@@ -63,8 +63,6 @@ b95d9b8bcf1309c1ad015d6f535f8967b5ca534e063e6c9fbd0a5b323648998a  tests/diagnost
 28bf18a211574e32a7b59542a2e70f6274961f6c370c6fc9529e77b74a81724c  tests/navigation_ui_tests.gd
 6d1e95e2d837ae069dc1337f8c9e9a4824ee263fe9ef7f920e4e291d4c4f5bd5  tests/run_tests.gd
 7deb5c9893574f512d71e16ff76550cc41d89050a3070c1e0f73c2f4f73dfccd  tests/stabilization_tests.gd
-98785cb60f5ac43458128024895849fe4bb6300645dd325925ded11c28fa7e24  tools/audit/run_audit.gd
-c33263315916e966bce10dba12efcbd8c5e85a72ac0651dd722d95619a293cb3  tools/audit/run_audit.tscn
 8666d4223a3433f36c506421682f6869e77a3865a6b0fcf98ca685344f578bd8  tools/ci/min_assertions.txt
 af8f9fe0dd6ba83381ccd471f3ebb08cbbbb8262ba1c5eb5aa4485c8435fdd74  tools/ci/mutation_tests.py
 ca361504d72242244852b692012e4e5f7f11ce3b8e84c7063106e15194d8d09e  tools/screenshots/tour.gd
@@ -72,16 +70,15 @@ f5be83e51f8314bed20ee31e853a6ec4779852c9ee37976a9c3fee1d4cca8e39  tools/screensh
 1a6616ac5a67ffdd8dcd70c13c8b28b65f2bd698eeb64484ef50e1309c69e2da  docs/stabilization/architecture.md
 ```
 
-## 3. Problemas abiertos
+## 3. Problemas abiertos (actualizado tras la migración Native First; el detalle está en `native-first-matrix.md`)
 
 1. El tiempo límite de pasos de la auditoría no puede interrumpir un paso bloqueado fuera de `_grab`/`_physics_frames`.
-2. V09 no usa aleatoriedad (reproducible por construcción, pero no explora casos); las `measurements` de los pasos siguen siendo de formato libre.
-3. V17 y el paso PERF exigen ≥115 s de juego continuo; si no, el diagnóstico completo queda INCONCLUSIVE (por diseño).
-4. Los eventos de foco/perfil no se inyectan aún en la serie de `PerfMonitor`; solo la pausa y el calentamiento cortan el segmento.
-5. Incidente registrado previo (sin tocar): perfil HIGH ≈ 18,86 FPS.
-6. Aviso al salir de Godot: "9 ObjectDB instances leaked" (eran 7 antes de esta fase); procede de fixtures de pruebas, no de la ejecución del juego; no investigado a fondo.
-7. El diagnóstico completo con la auditoría real y el export Android real no se ha ejecutado de extremo a extremo.
-8. CI: `ci.yml` ahora corre en esta rama y sube capturas; `android-plugin.yml` solo se activa en `feat/diagnostic-export`.
+2. V09 no usa aleatoriedad; las `measurements` de los pasos siguen siendo de formato libre.
+3. El paso de rendimiento exige ≥115 s de juego continuo (se conserva el último segmento largo cortado por la pausa); sin él queda SKIP/INCONCLUSIVE por diseño.
+4. Perfil HIGH ≈ 18,86 FPS en el OPPO: incidente previo registrado, sin tocar.
+5. Pendiente en dispositivo: ver "NOT TESTED" en `native-first-matrix.md` §8.
+
+Resueltos desde este informe: eventos de foco/perfil invalidan la medición (§ matriz 3); las fugas "ObjectDB" eran ciclos de referencias de pruebas (§ matriz 5); `not_writable/x.zip` era un residuo de una versión anterior de una prueba y se eliminó.
 
 ## 4. Plan breve de validación en el OPPO (tras autorización de APK)
 

@@ -16,6 +16,8 @@ func _run() -> void:
 	var audit := VisualAudit.new()
 	add_child(audit)
 	var result: Dictionary = await audit.run(out_dir)
+	for r in audit.report.results:
+		print("AUDIT %s %s %s ms=%s evidence=%s" % [r["id"], r["verdict"], r["title"], r["duration_ms"], r["evidence_kind"]])
 	print("VISUAL_AUDIT_ZIP=", result["zip_path"])
 	print("VISUAL_AUDIT_REAL_RENDERER=", result["real_renderer"])
 	print(result["clipboard"])

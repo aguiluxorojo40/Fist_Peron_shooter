@@ -31,7 +31,7 @@ en el binario del editor.
 
 ## 3. EditorDebuggerPlugin mínimo: ¿hace falta?
 
-No ahora. Razones: (1) las auditorías ya se ejecutan desde el editor por CLI (`tools/ci/run_visual_audit.sh`, `tools/audit/run_audit.tscn`);
+No ahora. Razones: (1) las auditorías ya se ejecutan desde el editor por CLI (`tools/ci/run_visual_audit.sh`, `scenes/diagnostics/visual_audit_cli.tscn`);
 (2) los monitores `FPS/*` dan métricas en vivo en Debugger > Monitors, local y remoto; (3) un addon de editor es código nuevo que mantener
 y ningún defecto encontrado en esta fase lo habría detectado. Se reabre si se necesita lanzar el diagnóstico completo de una sesión remota
 en el teléfono desde el editor: entonces bastan `EngineDebugger.register_message_capture` en el juego y un `EditorDebuggerPlugin`
@@ -90,10 +90,69 @@ Análisis por script (funciones definidas con una sola aparición en todo el rep
 - Solo usadas por pruebas (utilidades de observación, se conservan): `wait_idle`, `run_job`, `result_text`, `hint_text`, `selected_sha`, `select_sha`, `is_open`, `run_step`, `screen_name`, `input_blocked`, `last_error`, `get_visual_rect`, `get_quality_button`, `is_audit_running`.
 - Eliminados: `NavigationController.remember_focus` (sin llamadas), `PerfStats.meets_30fps_target`, búfer `_raw_us` de `PerfMonitor`, `LogService._rotate_log_if_needed` (lectura completa), campos constantes `gpu_time_*`/`battery_*`/`logcat_*` del snapshot, copia por bloques del log, bucle de hash cuando no hace falta cancelar.
 
-## 8. Evidencia de verificación de esta fase
+## 8. Segunda tanda de la migración (tras el punto de control `f400621`)
 
-- Suite completa: 5594 aserciones, 0 fallos (headless, Godot 4.7.2).
-- Mutaciones: 41 en total (36 anteriores + 5 nuevas de esta fase: caché de percentiles, suma acumulada, guardia de reentrada, flush de errores, des-registro de monitores), todas detectadas.
-- Auditoría visual real tras la migración (Xvfb, render software): 20 resultados, PASS global, V17 SKIP (necesita 115 s de juego), V19 PASS, sin errores de script.
-- Preset de ingeniería: `tools/dev/engineering_preset.sh` genera una copia fuera del repositorio que cambia exactamente 4 líneas (id de paquete `.eng`, nombre, INTERNET, ruta de salida) y falla si el diff no es ese. **NOT TESTED**: no se ha exportado ni instalado (sin plantillas de exportación en esta sesión).
-- NOT TESTED: depuración remota real, Remote Scene Tree/Inspector/Visual Profiler sobre el OPPO, tamaño de APK, coste en Android.
+### 8.1 Eventos invalidantes de foco y perfil (resuelto)
+`PerfMonitor` corta el segmento contiguo en: pausa, calentamiento, `FOCUS_LOST/GAINED` (aplicación y ventana), `APP_BACKGROUND`, `RESUME` y cambio de
+perfil (`reset_measurement`). Tras un corte se descarta el primer intervalo (contiene el hueco). El último segmento ≥115 s cortado por una interrupción
+se conserva (`best_segment()`), porque el diagnóstico se lanza desde el menú de pausa, que por sí mismo corta la medición: sin esto el paso de rendimiento
+no podría tener nunca evidencia. El informe indica la fuente (`live` / `before_interruption`) y la antigüedad. Pruebas: `_t_perf_invalidation`, 2 mutaciones.
+
+### 8.2 Un solo criterio de rendimiento
+V17 (auditoría) tenía su propia regla (media ≥30 FPS y P95 ≤33,3 ms) y el paso PERF usaba G1–G6: dos criterios sobre los mismos datos. V17 ahora llama a
+`PerformanceProfiler` sobre la misma serie; se eliminó la regla duplicada y el instantáneo `snapshot()` que usaba.
+
+### 8.3 Monitor de errores propio → contadores del Logger nativo
+`RuntimeMonitor` leía y analizaba el log (JSON línea a línea). Ahora `LogService` (alimentado por el `Logger` nativo) lleva contadores en memoria y
+`RuntimeMonitor` solo resta dos instantáneas: errores ocurridos *durante* el diagnóstico. Se eliminó el análisis de ficheros.
+
+### 8.4 Informe autocontenido y exportado
+El ZIP del diagnóstico completo contiene `REPORT.md` (legible en cualquier visor), `steps.json`, el ZIP completo de la auditoría y el paquete estándar
+(logs, ajustes, partidas, diario, `device.json`). Se escribe de forma atómica y se publica con el servicio real en `Download/FPS/diagnostics/DIAGnnn.zip`;
+el paso EXPORT lo relee desde la ubicación pública. `create_diag_bundle` y el informe comparten `collect_bundle_files` (una sola recolección).
+
+### 8.5 Diagnóstico completo con colaboradores reales
+`tools/audit/run_full_diag.tscn` (Xvfb + Mesa) usa `VisualAudit` real, servicio de exportación real con backend de ficheros, `PerfMonitor` y `LogService`
+reales, y (con `--play=125`) 125 s de juego real guionizado. Resultado de la ejecución con juego real: ENV PASS · STORAGE SKIP (el backend de ficheros no tiene
+autoprueba; solo Android) · PERF FAIL (P95 72 ms: render por software, no representativo; el camino de veredicto real se ejerce) · VISUAL WARN (V17 refleja ese
+rendimiento) · MECH PASS · ENGINE PASS · REPORT/EXPORT PASS, publicado y releído; el ZIP publicado tiene 16 entradas con `REPORT.md`, `steps.json`, la auditoría
+embebida y `device.json`. Los mismos pasos orquestados con colaboradores simulados siguen en `stabilization_tests`.
+
+**Defectos reales que solo aparecieron con colaboradores reales** (la simulación no los habría visto):
+1. Un proceso terminado a mitad de escritura dejaba una línea torn en el log; `get_recent_lines` la leía con `JSON.parse_string`, que emite un ERROR del motor
+   por cada línea mal formada, y el paso ENGINE lo contó como fallo. Corrección: el escritor sella la línea con salto de línea al abrir y el lector usa
+   `JSON.new().parse`. Pruebas + 2 mutaciones. (El log con búfer de la primera tanda hace este caso más probable; ahora está cubierto.)
+2. El paso STORAGE daba FAIL en un backend sin autoprueba en vez de SKIP.
+
+### 8.6 Fugas de `ObjectDB` al salir (9): investigadas
+Bisección por prueba con `STAB_ONLY`: solo `_t_selftest_serialized` (7 instancias) y el caso de cancelación del orquestador (2) filtraban; ambas eran ciclos
+RefCounted en la propia prueba (`backend → lambda → backend`, `orquestador → deps → lambda → holder → orquestador`). Se rompieron los ciclos y el aviso
+desapareció de la suite completa (0 instancias). Evidencia: la suite completa ya no emite el aviso. El código de producción no participaba.
+
+### 8.7 Residuos
+`not_writable/x.zip` (89 KB, rastreado en git): residuo de una versión anterior de una prueba que escribía en `res://`; ningún archivo lo referencia y la prueba
+actual no lo recrea (comprobado tras la suite completa). Eliminado. `tools/audit/run_audit.*` (duplicaba `visual_audit_cli`) eliminado: el CLI imprime ahora
+una línea por resultado.
+
+### 8.8 Comparativa antes/después (líneas; archivos/líneas)
+
+| Categoría | APK C `bb6fc6d` | Punto de control `f400621` | Ahora |
+|---|---|---|---|
+| Producción GDScript (`scripts/`) | 54 / 7094 | 61 / 9061 | 61 / 9220 |
+| Escenas de producción (`scenes/*.tscn`) | 13 / 801 | 13 / 801 | 13 / 801 |
+| Producción Java (`android_plugin/**/src/main`) | 9 / 1357 | 9 / 1357 | 9 / 1357 |
+| Pruebas (`tests/`, `tools/ci/`, tests Java) | 21 / 4364 | 24 / 5993 | 25 / 6293 |
+| Herramientas de desarrollo (`tools/` salvo `ci`) | 12 / 799 | 16 / 923 | ver `git` |
+| Documentación (`docs/`) | 31 / 1667 | 34 / 1848 | ver `git` |
+
+PCK exportado (`--export-pack "Android"`, mismo comando, preset de cada commit): `bb6fc6d` 600 136 B · `f400621` 672 188 B · ahora 665 616 B (antes de esta tanda).
+El PCK no es el tamaño de la APK (que incluye el motor): es la parte que controla el código del proyecto. **No se compiló ninguna APK.**
+
+Lectura honesta: desde el punto de control el código de producción *creció* (monitores, escritor de log con búfer, informe autocontenido, retención de
+segmento) mientras se eliminaban duplicidades (criterio V17, análisis de log, CLI duplicado, búfer µs, notas constantes, `meets_30fps_target`).
+El objetivo de "menos código" respecto a la APK C no se ha cumplido en producción: la estabilización añadió funcionalidad. Lo que sí baja es el coste de
+ejecución (log 77→9 µs/registro; estadísticas 78→20 µs/fotograma) y el número de implementaciones por responsabilidad.
+
+### 8.9 Estado de verificación
+Ver §9.
+
