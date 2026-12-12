@@ -157,13 +157,12 @@ ejecución (log 77→9 µs/registro; estadísticas 78→20 µs/fotograma) y el n
 
 | Verificación | Resultado |
 |---|---|
-| Suite completa headless | PASS: 5629 aserciones, 0 fallos, sin aviso de  |
+| Suite completa headless | PASS: 5629 aserciones, 0 fallos, sin aviso de `ObjectDB` |
 | Mutaciones (lista completa re-ejecutada tras todos los cambios) | 46 de 46 detectadas, 0 rotas |
-| Godot CI en  (push) | success: validación + auditoría visual de escritorio |
-| Workflow  en  (, keystore desechable generado en el job, sin APK entregable) | success: pruebas JVM + exportación Gradle verificada (firma con la clave desechable, sin INTERNET, plugin empaquetado) y pruebas instrumentadas MediaStore en emulador API 29 y API 34 |
+| Godot CI en `73b5b1b` (push) | success: validación + auditoría visual de escritorio |
+| Workflow `Android export plugin` en `73b5b1b` (`workflow_dispatch`, keystore desechable generado en el job, sin APK entregable) | success: pruebas JVM + exportación Gradle verificada (firma con la clave desechable, sin INTERNET, plugin empaquetado) y pruebas instrumentadas MediaStore en emulador API 29 y API 34 |
 | Diagnóstico completo con colaboradores reales (Xvfb, 125 s de juego real) | ejecutado; resultados en §8.5 |
-|  tras la fusión de  | auditoría real: 20 resultados, V18 y V19 PASS |
-| Dispositivo OPPO / Remote Inspector / Visual Profiler / depuración remota / tamaño de APK / preset de ingeniería exportado | **NOT TESTED** |
+| `visual_audit_cli` tras la fusión de `run_audit` | auditoría real: 20 resultados, V18 y V19 PASS |
+| Dispositivo OPPO, Remote Inspector, Visual Profiler, depuración remota, tamaño de APK, preset de ingeniería exportado | **NOT TESTED** |
 
-Nota: el workflow Android se ejecutó sobre ; los commits posteriores solo tocan , herramientas y documentación (sin cambios en Java ni en ).
-
+Nota: el workflow Android se ejecutó sobre `73b5b1b`; los commits posteriores solo tocan `visual_audit_cli`, herramientas y documentación (sin cambios en Java ni en `export_presets.cfg`).
