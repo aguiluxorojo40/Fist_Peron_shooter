@@ -42,6 +42,11 @@ MUTATIONS = [
     ("orchestrator_ignores_cancel", "scripts/diagnostics/core/diagnostic_orchestrator.gd", '		if _cancel:\n			results.append', '		if false:\n			results.append', "stab"),
     ("mechanics_skip_is_pass", "scripts/diagnostics/core/gameplay_validator.gd", '			verdict = _worse(verdict, DResult.SKIP)\n			notes.append("%s ausente" % id)', '			notes.append("%s ausente" % id)', "stab"),
     ("empty_log_is_pass", "scripts/diagnostics/core/runtime_monitor.gd", '	if seen == 0:\n		verdict = DResult.SKIP', '	if false:\n		verdict = DResult.SKIP', "stab"),
+    ("perfstats_cache_not_invalidated", "scripts/diagnostics/perf_stats.gd", "	_sorted_valid = false\n	_total_frames += 1", "	_total_frames += 1", "godot"),
+    ("perfstats_sum_not_adjusted_on_trim", "scripts/diagnostics/perf_stats.gd", "			_window_sum_ms -= v\n", "", "godot"),
+    ("log_reentry_not_guarded", "scripts/core/log_service.gd", "	if _append_thread_id == me:", "	if false:", "godot"),
+    ("log_error_not_flushed", "scripts/core/log_service.gd", "		if level >= Level.WARNING:\n			_file.flush()", "		if false:\n			_file.flush()", "godot"),
+    ("monitors_not_unregistered", "scripts/core/perf_monitor.gd", "		if Performance.has_custom_monitor(id):\n			Performance.remove_custom_monitor(id)", "		pass", "godot"),
 ]
 
 

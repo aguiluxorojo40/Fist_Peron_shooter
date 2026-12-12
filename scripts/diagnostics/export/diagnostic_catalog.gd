@@ -73,6 +73,8 @@ static func timestamp_from_name(file_name: String) -> int:
 
 
 static func sha256_file(path: String, cancel: Callable = Callable()) -> String:
+	if not cancel.is_valid():
+		return FileAccess.get_sha256(path)  # native; the chunked loop below exists only to stay cancellable on big imports
 	var f := FileAccess.open(path, FileAccess.READ)
 	if f == null:
 		return ""

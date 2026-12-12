@@ -97,19 +97,16 @@ static func create_diag_bundle(out_path: String, journal_path: String) -> int:
 
 ## Snapshot of the live runtime.log (it keeps growing, so the automatic scan skips it). "" on any failure.
 static func snapshot_log(dir: String) -> String:
+	var log_service: Node = Engine.get_main_loop().root.get_node_or_null("LogService") if Engine.get_main_loop() is SceneTree else null
+	if log_service != null and log_service.has_method("flush_now"):
+		log_service.flush_now()  # the live log is buffered: make it complete before copying it
 	if not FileAccess.file_exists("user://logs/runtime.log"):
 		return ""
 	var path := unique_path(dir, "runtime", "log")
-	var src := FileAccess.open("user://logs/runtime.log", FileAccess.READ)
-	if src == null:
-		return ""
 	var part := path + ".part"
-	var dst := FileAccess.open(part, FileAccess.WRITE)
-	if dst == null:
+	if DirAccess.copy_absolute(ProjectSettings.globalize_path("user://logs/runtime.log"), part) != OK:  # native copy
+		DirAccess.remove_absolute(part)
 		return ""
-	while src.get_position() < src.get_length():
-		dst.store_buffer(src.get_buffer(1 << 20))
-	dst.close()
 	if DirAccess.rename_absolute(part, path) != OK:
 		DirAccess.remove_absolute(part)
 		return ""

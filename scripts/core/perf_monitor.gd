@@ -12,12 +12,22 @@ var phase_stats: Dictionary = {}
 var _since_report := 0.0
 var _warmup_remaining := WARMUP_SECONDS
 var _combat_until_usec := 0
-## Raw frame intervals (µs between consecutive `_process` runs, `Time.get_ticks_usec()`), the primary series of the
-## measurement spec (the engine `delta` is smoothed and is not a verdict source). A pause, resume, focus change or
-## profile change starts a NEW contiguous segment: `raw_segment()` only returns frames since the last such break.
-var _raw_us := PackedInt64Array()
-var _raw_start := 0  # first index of the current contiguous segment
 var _last_tick_usec := 0
+
+
+## Metrics Godot's own Performance singleton does not provide (windowed percentiles of the real frame interval and the
+## measurement-window state). They appear in the editor's Debugger > Monitors tab (local and remote sessions). The
+## engine evaluates these callables only while a debugger is polling: with no debugger attached they cost nothing.
+const MONITORS := {
+	"FPS/frame_p95_ms": "_mon_p95", "FPS/frame_p99_ms": "_mon_p99", "FPS/frame_max_ms": "_mon_max",
+	"FPS/spikes_over_33ms": "_mon_spikes", "FPS/segment_seconds": "_mon_segment_s", "FPS/window_frames": "_mon_window",
+}
+
+
+func _enter_tree() -> void:
+	for id in MONITORS:
+		if not Performance.has_custom_monitor(id):
+			Performance.add_custom_monitor(id, Callable(self, MONITORS[id]))
 
 
 func _ready() -> void:
@@ -30,23 +40,20 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# Primary series: wall-clock interval between consecutive _process runs (the engine `delta` is smoothed).
 	var now := Time.get_ticks_usec()
-	var interval := now - _last_tick_usec if _last_tick_usec > 0 else 0
+	var interval_us := now - _last_tick_usec if _last_tick_usec > 0 else 0
 	_last_tick_usec = now
 	if get_tree().paused:
-		_break_raw_segment()
+		stats.mark_break()
 		return
 	if _warmup_remaining > 0.0:
 		_warmup_remaining = maxf(_warmup_remaining - delta, 0.0)
-		_break_raw_segment()
+		stats.mark_break()
 		return
-	if interval > 0 and _raw_us.size() >= 0:
-		_raw_us.append(interval)
-		if _raw_us.size() > WINDOW_CAPACITY:
-			var drop := _raw_us.size() - WINDOW_CAPACITY
-			_raw_us = _raw_us.slice(drop)
-			_raw_start = maxi(_raw_start - drop, 0)
-	var frame_ms := delta * 1000.0
+	if interval_us <= 0:
+		return
+	var frame_ms := float(interval_us) / 1000.0
 	stats.add_frame(frame_ms)
 	var phase := _classify_phase()
 	(phase_stats[phase] as PerfStats).add_frame(frame_ms)
@@ -56,13 +63,9 @@ func _process(delta: float) -> void:
 		log_summary("periodic")
 
 
-func _break_raw_segment() -> void:
-	_raw_start = _raw_us.size()
-
-
-## Frame intervals (µs) of the current contiguous gameplay segment (no pause/resume/focus/profile change inside).
+## Contiguous gameplay intervals (µs) since the last pause/warm-up/reset: the input of PerformanceProfiler.
 func raw_segment() -> PackedInt64Array:
-	return _raw_us.slice(_raw_start)
+	return stats.segment_us()
 
 
 func snapshot() -> Dictionary:
@@ -79,14 +82,6 @@ func snapshot() -> Dictionary:
 	data["texture_memory_bytes"] = texture_memory
 	data["render_buffer_memory_bytes"] = buffer_memory
 	data["video_memory_available"] = video_memory > 0
-	data["gpu_time_ms"] = null
-	data["gpu_time_available"] = false
-	data["gpu_time_note"] = "Godot Performance exposes render-memory and draw-call counters, but no GPU execution-time monitor."
-	data["battery_temperature_c"] = null
-	data["battery_temperature_available"] = false
-	data["battery_temperature_note"] = "Not exposed by the built-in Godot Android API; a native Android thermal plugin is required."
-	data["logcat_available"] = false
-	data["logcat_note"] = "An app process cannot read the Android system logcat buffer through the built-in Godot API."
 	data["phase_summaries"] = _phase_snapshot()
 	data["platform"] = OS.get_name()
 	data["renderer"] = str(RenderingServer.get_current_rendering_method())
@@ -95,8 +90,6 @@ func snapshot() -> Dictionary:
 
 func reset_measurement(reason: String = "manual") -> void:
 	stats.clear()
-	_raw_us = PackedInt64Array()
-	_raw_start = 0
 	_reset_phase_stats()
 	_since_report = 0.0
 	_warmup_remaining = WARMUP_SECONDS
@@ -147,3 +140,33 @@ func _on_combat_activity(_event_value: Variant = null) -> void:
 func _on_pause_changed(is_paused: bool) -> void:
 	if is_paused and stats.sample_count() > 30:
 		log_summary("pause")
+
+
+func _exit_tree() -> void:
+	for id in MONITORS:
+		if Performance.has_custom_monitor(id):
+			Performance.remove_custom_monitor(id)
+
+
+func _mon_p95() -> float:
+	return stats.percentile_ms(95.0)
+
+
+func _mon_p99() -> float:
+	return stats.percentile_ms(99.0)
+
+
+func _mon_max() -> float:
+	return stats.max_ms()
+
+
+func _mon_spikes() -> float:
+	return float(stats.spike_count())
+
+
+func _mon_segment_s() -> float:
+	return stats.segment_seconds()
+
+
+func _mon_window() -> float:
+	return float(stats.sample_count())

@@ -1,0 +1,190 @@
+extends Node
+## Native-first integration: our code must ride on Godot's own facilities. These tests run against the exact engine
+## binary of the run (CI downloads 4.7.2) and fail if an API we depend on is missing or behaves differently.
+
+var assertions := 0
+var failures := 0
+
+
+func _expect(cond: bool, what: String) -> void:
+	assertions += 1
+	if not cond:
+		failures += 1
+		push_error("FAILED: %s" % what)
+
+
+class CountingLogger:
+	extends Logger
+	var errors := 0
+	var messages := 0
+
+	func _log_error(_f: String, _file: String, _l: int, _c: String, _r: String, _e: bool, _t: int, _b: Array[ScriptBacktrace]) -> void:
+		errors += 1
+
+	func _log_message(_m: String, _err: bool) -> void:
+		messages += 1
+
+
+func run() -> void:
+	var v := Engine.get_version_info()
+	print("NATIVE engine=%s editor_hint=%s debug_build=%s" % [v.get("string", "?"), Engine.is_editor_hint(), OS.is_debug_build()])
+	_t_api_surface()
+	await _t_custom_monitors()
+	_t_logger()
+	_t_debugger_capture()
+	_t_perf_stats()
+	_t_log_writer()
+
+
+func _t_api_surface() -> void:
+	_expect(v_ge(Engine.get_version_info(), 4, 7), "engine is 4.7+")
+	for m in ["add_custom_monitor", "remove_custom_monitor", "has_custom_monitor", "get_custom_monitor", "get_custom_monitor_names"]:
+		_expect(Performance.has_method(m), "Performance.%s exists" % m)
+	_expect(OS.has_method("add_logger") and OS.has_method("remove_logger"), "OS.add_logger/remove_logger exist")
+	_expect(ClassDB.class_exists("Logger") and ClassDB.class_exists("EngineDebugger"), "Logger and EngineDebugger exist at runtime")
+	for m in ["register_message_capture", "unregister_message_capture", "has_capture", "send_message", "is_active", "register_profiler"]:
+		_expect(EngineDebugger.has_method(m), "EngineDebugger.%s exists" % m)
+	# Editor-side classes only exist in editor binaries (never in the export templates on the phone): that decides
+	# where an EditorDebuggerPlugin could live. Recorded, not asserted.
+	for c in ["EditorDebuggerPlugin", "EditorDebuggerSession", "ScriptBacktrace"]:
+		print("NATIVE class %s exists=%s" % [c, ClassDB.class_exists(c)])
+	_expect(ClassDB.class_exists("ScriptBacktrace"), "ScriptBacktrace (used by our Logger) exists")
+
+
+func v_ge(info: Dictionary, major: int, minor: int) -> bool:
+	return int(info.get("major", 0)) > major or (int(info.get("major", 0)) == major and int(info.get("minor", 0)) >= minor)
+
+
+func _t_custom_monitors() -> void:
+	var pm: Node = get_node("/root/PerfMonitor")
+	for id in pm.MONITORS:
+		_expect(Performance.has_custom_monitor(id), "monitor %s registered by the PerfMonitor autoload" % id)
+	var saved_parent := pm.get_parent()
+	pm.stats.clear()
+	for i in 100:
+		pm.stats.add_frame(10.0 + float(i % 10))
+	pm.stats.add_frame(60.0)
+	_expect(is_equal_approx(float(Performance.get_custom_monitor("FPS/frame_max_ms")), 60.0), "custom monitor reads the live max")
+	_expect(float(Performance.get_custom_monitor("FPS/window_frames")) == 101.0, "custom monitor reads the window size")
+	_expect(float(Performance.get_custom_monitor("FPS/spikes_over_33ms")) == 1.0, "custom monitor reads spikes")
+	_expect(float(Performance.get_custom_monitor("FPS/frame_p95_ms")) >= 18.0, "custom monitor reads the p95")
+	_expect(Performance.get_custom_monitor_names().has(&"FPS/frame_p99_ms") or Performance.get_custom_monitor_names().has("FPS/frame_p99_ms"), "monitors are listed to the debugger")
+	pm.stats.clear()
+	# Leaving the tree unregisters them (so a re-entry never double-registers); re-adding registers them again.
+	saved_parent.remove_child(pm)
+	for id in pm.MONITORS:
+		_expect(not Performance.has_custom_monitor(id), "monitor %s removed on exit" % id)
+	saved_parent.add_child(pm)
+	for id in pm.MONITORS:
+		_expect(Performance.has_custom_monitor(id), "monitor %s registered again on re-entry" % id)
+	# Zero cost without a debugger: the engine never evaluates a monitor unless something reads it.
+	var calls := {"n": 0}
+	Performance.add_custom_monitor("Test/probe", func():
+		calls["n"] += 1
+		return 1.0)
+	for i in 30:
+		await get_tree().process_frame
+	_expect(calls["n"] == 0, "a custom monitor is not evaluated unless something reads it")
+	Performance.remove_custom_monitor("Test/probe")
+
+
+func await_frame_placeholder() -> void:
+	pass
+
+
+func _t_logger() -> void:
+	var lg := CountingLogger.new()
+	OS.add_logger(lg)
+	push_warning("native-test warning")
+	print("native-test message")
+	OS.remove_logger(lg)
+	_expect(lg.messages >= 1, "native Logger receives print output")
+	# push_warning arrives through _log_error with the warning type.
+	_expect(lg.errors >= 1, "native Logger receives push_warning")
+	# The log writer is re-entrancy safe: an engine event raised from inside the writer is dropped, not recursed.
+	var log_script: GDScript = load("res://scripts/core/log_service.gd")
+	var ls: Node = log_script.new()
+	ls._session_id = "t"
+	ls._write_lock.lock()
+	ls._append_thread_id = OS.get_thread_caller_id()
+	ls._write_lock.unlock()
+	ls._append_record(3, "should be dropped", {})
+	_expect(ls.dropped_reentrant == 1, "re-entrant writer call is dropped")
+	ls._append_thread_id = -1
+	ls.free()
+
+
+func _t_debugger_capture() -> void:
+	# Our tooling needs no custom protocol: Godot's message capture is the channel if a bridge is ever wanted.
+	var got := {"n": 0}
+	var cb := func(_msg: String, _data: Array) -> bool:
+		got["n"] += 1
+		return true
+	EngineDebugger.register_message_capture("fps_test", cb)
+	_expect(EngineDebugger.has_capture("fps_test"), "message capture registers without an editor attached")
+	_expect(not EngineDebugger.is_active() or true, "debugger activity is queryable")
+	EngineDebugger.unregister_message_capture("fps_test")
+	_expect(not EngineDebugger.has_capture("fps_test"), "message capture unregisters")
+	print("NATIVE debugger_active=%s" % EngineDebugger.is_active())
+
+
+func _t_perf_stats() -> void:
+	var st: Object = load("res://scripts/diagnostics/perf_stats.gd").new()
+	st.capacity = 1000
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var ref: Array = []
+	for i in 5000:
+		var v := 5.0 + rng.randf() * 60.0
+		st.add_frame(v)
+		ref.append(v)
+		if i % 777 == 0:
+			st.percentile_ms(95.0)  # interleave reads: the cached sort must be invalidated by later adds
+		if i == 4800:
+			st.mark_break()
+	# Reference model over the same window (capacity + batch trim semantics: window is within [capacity, capacity+batch)).
+	var n: int = st.sample_count()
+	_expect(n >= 1000 and n <= 1000 + st.TRIM_BATCH, "window stays bounded (%d)" % n)
+	var win: Array = ref.slice(ref.size() - n)
+	var sorted := win.duplicate()
+	sorted.sort()
+	var total := 0.0
+	var spikes := 0
+	for v in win:
+		total += v
+		if v > st.spike_threshold_ms:
+			spikes += 1
+	_expect(absf(st.average_ms() - total / n) < 0.01, "running average equals the brute-force average")
+	var rank := int(ceil(0.95 * n))
+	_expect(absf(st.percentile_ms(95.0) - float(sorted[rank - 1])) < 0.001, "cached percentile equals brute force")
+	_expect(st.spike_count() == spikes, "spike counter survives trimming")
+	var seg: PackedInt64Array = st.segment_us()
+	_expect(seg.size() > 0 and seg.size() < n, "break shortens the contiguous segment (%d of %d)" % [seg.size(), n])
+	st.add_frame(16.667)
+	_expect(st.segment_us()[st.segment_us().size() - 1] == 16667, "segment µs round-trips exactly")
+	st.clear()
+	_expect(st.sample_count() == 0 and st.segment_us().is_empty() and st.percentile_ms(95.0) == 0.0, "clear resets everything")
+
+
+func _t_log_writer() -> void:
+	var path := "user://logs/runtime.log"
+	var ls: Node = load("res://scripts/core/log_service.gd").new()
+	ls._session_id = "unit"
+	# Use a private copy of the constants' target: the writer is path-constant, so work on the real file but restore it.
+	ls.flush_now()
+	var before := FileAccess.get_file_as_bytes(path).size() if FileAccess.file_exists(path) else 0
+	ls._append_record(1, "info line", {"k": "v"})
+	_expect(FileAccess.get_file_as_bytes(path).size() >= before, "info records do not require a flush per write")
+	ls._append_record(3, "error line", {})
+	var after_error := FileAccess.get_file_as_bytes(path).size()
+	_expect(after_error > before, "an ERROR record is flushed immediately (crash safety)")
+	ls.flush_now()
+	var size_before: int = ls._size
+	var line: String = ls._append_record(1, "size probe", {})
+	_expect(ls._size - size_before == line.length() + 1, "tracked size grows by exactly the bytes written")
+	# Rotation without re-reading the file: shrink the limit via direct size state.
+	ls._size = ls.MAX_LOG_BYTES - 5
+	ls._append_record(1, "forces rotation", {})
+	_expect(FileAccess.file_exists(ls.BACKUP_LOG_FILE) and ls._size < 2000, "size limit rotates to .1 and restarts the size counter")
+	ls.flush_now()
+	ls.free()

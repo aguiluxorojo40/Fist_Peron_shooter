@@ -21,6 +21,14 @@ var _write_lock := Mutex.new()
 var _engine_logger: Logger
 ## Thread currently echoing a LogService record through push_error/push_warning (-1: none).
 var _echo_thread_id := -1
+## Persistent append handle and its tracked size: the old implementation re-opened the file and re-read it whole
+## (`get_file_as_bytes`) before EVERY record just to measure it, and flushed every record.
+var _file: FileAccess
+var _size := 0
+## Thread currently inside _append_record (-1: none). A Logger callback raised by our own file I/O on that thread is
+## dropped instead of re-entering the writer.
+var _append_thread_id := -1
+var dropped_reentrant := 0
 
 
 func _ready() -> void:
@@ -62,6 +70,8 @@ func get_session_id() -> String:
 func get_recent_lines(count: int = 200, current_session_only: bool = false) -> PackedStringArray:
 	var lines := PackedStringArray()
 	_write_lock.lock()
+	if _file != null:
+		_file.flush()
 	for path in [BACKUP_LOG_FILE, LOG_FILE]:
 		if FileAccess.file_exists(path):
 			for line in FileAccess.get_file_as_string(path).split("\n", false):
@@ -148,21 +158,61 @@ func _append_record(level: Level, message: String, context: Dictionary) -> Strin
 		"context": context.duplicate(true),
 	}
 	var serialized := JSON.stringify(record)
-
+	var me := OS.get_thread_caller_id()
 	_write_lock.lock()
-	_ensure_log_directory()
-	_rotate_log_if_needed(serialized.to_utf8_buffer().size() + 1)
-
-	var file := FileAccess.open(LOG_FILE, FileAccess.READ_WRITE)
-	if file == null:
-		file = FileAccess.open(LOG_FILE, FileAccess.WRITE)
-	if file != null:
-		file.seek_end()
-		file.store_line(serialized)
-		file.flush()
-		file.close()
+	if _append_thread_id == me:
+		_write_lock.unlock()
+		dropped_reentrant += 1  # engine error raised by our own I/O: never recurse into the writer
+		return serialized
+	_append_thread_id = me
+	var incoming := serialized.length() + 1  # JSON.stringify escapes non-ASCII: the length is exact for ASCII, a lower bound otherwise
+	if _file == null:
+		_open_log()
+	elif _size + incoming > MAX_LOG_BYTES:
+		_rotate()
+	if _file != null:
+		_file.store_line(serialized)
+		_size += incoming
+		if level >= Level.WARNING:
+			_file.flush()  # errors must survive a crash; routine records ride the stdio buffer
+	_append_thread_id = -1
 	_write_lock.unlock()
 	return serialized
+
+
+## Makes everything written so far visible to other readers of the file (reports, snapshots, tests).
+func flush_now() -> void:
+	_write_lock.lock()
+	if _file != null:
+		_file.flush()
+	_write_lock.unlock()
+
+
+func _open_log() -> void:
+	_ensure_log_directory()
+	_file = FileAccess.open(LOG_FILE, FileAccess.READ_WRITE)
+	if _file == null:
+		_file = FileAccess.open(LOG_FILE, FileAccess.WRITE)
+	if _file != null:
+		_file.seek_end()
+		_size = _file.get_position()
+		if _size + 1 > MAX_LOG_BYTES:
+			_rotate()
+
+
+func _rotate() -> void:
+	if _file != null:
+		_file.close()
+		_file = null
+	var absolute_log := ProjectSettings.globalize_path(LOG_FILE)
+	var absolute_backup := ProjectSettings.globalize_path(BACKUP_LOG_FILE)
+	if FileAccess.file_exists(absolute_backup):
+		DirAccess.remove_absolute(absolute_backup)
+	var result := DirAccess.rename_absolute(absolute_log, absolute_backup)
+	if result != OK:
+		push_warning("Unable to rotate runtime log: %s" % result)  # re-entrancy guard drops its engine echo
+	_file = FileAccess.open(LOG_FILE, FileAccess.WRITE)
+	_size = 0
 
 
 func _install_engine_logger() -> void:
@@ -176,6 +226,7 @@ func _exit_tree() -> void:
 	if _engine_logger != null:
 		OS.remove_logger(_engine_logger)
 		_engine_logger = null
+	flush_now()
 
 
 func _ensure_log_directory() -> void:
@@ -183,21 +234,6 @@ func _ensure_log_directory() -> void:
 	var result := DirAccess.make_dir_recursive_absolute(absolute_directory)
 	if result != OK and result != ERR_ALREADY_EXISTS:
 		push_error("Unable to create diagnostics directory: %s" % result)
-
-
-func _rotate_log_if_needed(incoming_bytes: int) -> void:
-	var absolute_log := ProjectSettings.globalize_path(LOG_FILE)
-	if not FileAccess.file_exists(absolute_log):
-		return
-	if FileAccess.get_file_as_bytes(absolute_log).size() + incoming_bytes <= MAX_LOG_BYTES:
-		return
-
-	var absolute_backup := ProjectSettings.globalize_path(BACKUP_LOG_FILE)
-	if FileAccess.file_exists(absolute_backup):
-		DirAccess.remove_absolute(absolute_backup)
-	var result := DirAccess.rename_absolute(absolute_log, absolute_backup)
-	if result != OK:
-		push_warning("Unable to rotate runtime log: %s" % result)
 
 
 func _connect_runtime_signals() -> void:
@@ -234,6 +270,7 @@ func _notification(what: int) -> void:
 	match what:
 		NOTIFICATION_APPLICATION_PAUSED:
 			info("Application moved to background", _get_lifecycle_context())
+			flush_now()  # the OS may kill a backgrounded app without warning
 		NOTIFICATION_APPLICATION_RESUMED:
 			info("Application resumed", _get_lifecycle_context())
 		NOTIFICATION_WM_CLOSE_REQUEST:

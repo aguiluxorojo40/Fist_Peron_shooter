@@ -14,3 +14,4 @@ folder and remain in [`docs/architecture/`](../architecture/); they are not move
 | [0018](ADR-0018-performance-telemetry.md) | Always-on performance telemetry independent of the audit |
 | [0019](ADR-0019-performance-quality-profiles.md) | Quality profiles and mesh merging (measured levers) |
 | [0020](ADR-0020-combat-integration.md) | Combat integration, audio, rifle model and arena |
+| [0021](ADR-0021-native-first-minimal-dependencies.md) | Native first, dependencias mínimas |

@@ -111,10 +111,6 @@ func app_resumed() -> bool:
 	return was
 
 
-func remember_focus(control: Control) -> void:
-	_focus[current] = control
-
-
 func _remember_focus() -> void:
 	var node: CanvasItem = _screens.get(current)
 	if node != null and is_instance_valid(node) and node.is_inside_tree():
