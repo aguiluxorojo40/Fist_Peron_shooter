@@ -29,6 +29,12 @@ var _size := 0
 ## dropped instead of re-entering the writer.
 var _append_thread_id := -1
 var dropped_reentrant := 0
+## In-memory tally of what the engine Logger and our own API reported this session (errors/warnings and the last few
+## messages): lets a diagnostic ask "did anything go wrong during my run?" without re-reading and parsing the log file.
+const RECENT_ERRORS_MAX := 20
+var _error_count := 0
+var _warning_count := 0
+var _recent_errors: Array[String] = []
 
 
 func _ready() -> void:
@@ -80,8 +86,8 @@ func get_recent_lines(count: int = 200, current_session_only: bool = false) -> P
 	if current_session_only:
 		var current_lines := PackedStringArray()
 		for line in lines:
-			var parsed: Variant = JSON.parse_string(line)
-			if parsed is Dictionary and String(parsed.get("session_id", "")) == _session_id:
+			var json := JSON.new()  # JSON.parse_string would report an engine ERROR for every torn line
+			if json.parse(line) == OK and json.data is Dictionary and String((json.data as Dictionary).get("session_id", "")) == _session_id:
 				current_lines.append(line)
 		lines = current_lines
 	if count > 0 and lines.size() > count:
@@ -165,6 +171,13 @@ func _append_record(level: Level, message: String, context: Dictionary) -> Strin
 		dropped_reentrant += 1  # engine error raised by our own I/O: never recurse into the writer
 		return serialized
 	_append_thread_id = me
+	if level == Level.ERROR:
+		_error_count += 1
+		_recent_errors.append(message.substr(0, 300))
+		if _recent_errors.size() > RECENT_ERRORS_MAX:
+			_recent_errors.remove_at(0)
+	elif level == Level.WARNING:
+		_warning_count += 1
 	var incoming := serialized.length() + 1  # JSON.stringify escapes non-ASCII: the length is exact for ASCII, a lower bound otherwise
 	if _file == null:
 		_open_log()
@@ -178,6 +191,14 @@ func _append_record(level: Level, message: String, context: Dictionary) -> Strin
 	_append_thread_id = -1
 	_write_lock.unlock()
 	return serialized
+
+
+## {errors, warnings, recent}: cumulative for this session; callers diff two snapshots to scope a time window.
+func error_summary() -> Dictionary:
+	_write_lock.lock()
+	var s := {"errors": _error_count, "warnings": _warning_count, "recent": _recent_errors.duplicate()}
+	_write_lock.unlock()
+	return s
 
 
 ## Makes everything written so far visible to other readers of the file (reports, snapshots, tests).
@@ -196,6 +217,14 @@ func _open_log() -> void:
 	if _file != null:
 		_file.seek_end()
 		_size = _file.get_position()
+		if _size > 0:
+			# A process killed mid-write (buffered records) leaves a torn last line: seal it so it cannot corrupt the next record.
+			_file.seek(_size - 1)
+			var last := _file.get_8()
+			_file.seek_end()
+			if last != 10:
+				_file.store_8(10)
+				_size += 1
 		if _size + 1 > MAX_LOG_BYTES:
 			_rotate()
 

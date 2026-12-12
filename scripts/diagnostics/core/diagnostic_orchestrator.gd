@@ -6,7 +6,7 @@ extends RefCounted
 ##   storage()  -> Dictionary {ok: bool, details: String}                       (may be a coroutine)
 ##   perf()     -> Dictionary {dts: PackedInt64Array, events: Array}
 ##   audit()    -> Dictionary as VisualAudit.run() {summary, results, zip_path}  (may be a coroutine)
-##   engine()   -> PackedStringArray of log lines
+##   engine()   -> Dictionary {errors, warnings, recent}  (LogService.error_summary, cumulative; diffed per run)
 ##   export(path) -> Dictionary {ok: bool, state: String, details: String}      (may be a coroutine)
 ## Overall verdict is PASS only if no step is SKIP/WARN/FAIL/ERROR/CANCELLED: absence of evidence is INCONCLUSIVE.
 
@@ -25,6 +25,63 @@ var running := false
 var results: Array = []
 var last_run: Dictionary = {}
 var _cancel := false
+var _engine_before := {}
+
+
+## Real collaborators (used by the in-game button and the CLI runner): one wiring, two entry points.
+## `host` must be inside the tree (the audit renders in its own viewport). `on_progress(message, preview)` is optional.
+static func real_deps(host: Node, service: Object, on_progress := Callable()) -> Dictionary:
+	var audit_script: GDScript = load("res://scripts/diagnostics/visual_audit.gd")
+	var current := {"audit": null}
+	var root: Node = host.get_tree().root
+	var deps := {
+		"env": func(): return probe_environment(),
+		"storage": func(): return await _storage_selftest(service),
+		"perf": func(): return root.get_node("PerfMonitor").best_segment(),
+		"audit": func():
+			var a: Node = audit_script.new()
+			current["audit"] = a
+			host.add_child(a)
+			if on_progress.is_valid():
+				a.progress.connect(on_progress)
+			var res: Dictionary = await a.run()
+			a.queue_free()
+			current["audit"] = null
+			return res,
+		"cancel_audit": func():
+			if current["audit"] != null and is_instance_valid(current["audit"]):
+				current["audit"].cancel(),
+		"engine": func(): return root.get_node("LogService").error_summary(),
+		"export": func(path): return await _export_and_verify(service, path),
+		"journal_path": service.journal.path if service != null else "user://diagnostics/journal.json",
+	}
+	return deps
+
+
+## Storage self-test through the real service (serialized with every other job); PASS only if the backend verified a write/read round trip.
+static func _storage_selftest(service: Object) -> Dictionary:
+	if service == null:
+		return {"ok": false, "details": "Servicio de exportación no disponible"}
+	if not service.backend.has_method("selftest"):
+		return {"skip": true, "details": "El almacenamiento (%s) no tiene autoprueba (solo Android); el paso EXPORT verifica la publicación real" % service.backend.backend_name()}
+	var t: Dictionary = service.run_selftest()
+	if not bool(t.get("accepted", false)) and not String(t.get("reason", "")).begins_with("duplicate"):
+		return {"ok": false, "details": "Autoprueba rechazada: %s" % t.get("reason", "")}
+	await service.wait_idle()
+	var snap: Dictionary = service.task_snapshot()
+	var ok: bool = snap.get("op", "") == "selftest" and snap.get("state", "") == "COMPLETED" and String(snap.get("summary", {}).get("verification", "")) == "ok"
+	return {"ok": ok, "details": "autoprueba %s" % String(snap.get("summary", {}).get("verification", snap.get("state", "?")))}
+
+
+## Publishes the report through the real service and reads it back from the public location (hash verified by the service).
+static func _export_and_verify(service: Object, path: String) -> Dictionary:
+	if service == null:
+		return {"ok": false, "state": "unavailable", "details": "Servicio no disponible"}
+	service.notify_new_file(path)
+	await service.wait_idle()
+	var origin: Dictionary = service.describe_origin(path)
+	var phase := String(origin.get("phase", ""))
+	return {"ok": phase == "exported", "state": phase, "details": "exportación %s" % phase}
 
 
 ## Default environment probe: user:// must be writable and readable back.
@@ -59,6 +116,8 @@ func run_all() -> Dictionary:
 	_cancel = false
 	results = []
 	last_run = {}
+	var base: Variant = await _call("engine")
+	_engine_before = base if base is Dictionary else {}
 	var started := Time.get_ticks_msec()
 	var audit_results: Array = []
 	for i in STEPS.size():
@@ -109,8 +168,8 @@ func _exec(id: String, audit_results := []) -> Dictionary:
 		"MECH":
 			r = Mech.from_audit(audit_results) if not audit_results.is_empty() else DResult.make(id, "Mecánicas", DResult.SKIP, {"cause": "no_audit_results"})
 		"ENGINE":
-			var lines: Variant = await _call("engine")
-			r = DResult.make(id, "Errores del motor", DResult.SKIP, {"cause": "log_unavailable"}) if lines == null else Monitor.scan(lines)
+			var after: Variant = await _call("engine")
+			r = Monitor.evaluate(_engine_before, after if after is Dictionary else {})
 		"REPORT":
 			r = _report()
 		"EXPORT":
@@ -138,6 +197,8 @@ func _exec(id: String, audit_results := []) -> Dictionary:
 func _from_ok(id: String, title: String, v: Variant, missing: String) -> Dictionary:
 	if v == null or not (v is Dictionary):
 		return DResult.make(id, title, DResult.SKIP, {"cause": missing})
+	if bool(v.get("skip", false)):
+		return DResult.make(id, title, DResult.SKIP, {"cause": String(v.get("details", ""))})
 	var ok := bool(v.get("ok", false))
 	return DResult.make(id, title, DResult.PASS if ok else DResult.FAIL, {"samples": 1, "evidence": [String(v.get("details", "ok"))] if ok else [],
 		"measured": String(v.get("details", "")), "cause": "" if ok else String(v.get("details", "failed"))})
@@ -149,11 +210,18 @@ func _perf() -> Dictionary:
 	var src: Dictionary = (deps["perf"] as Callable).call()
 	var ev: Dictionary = Profiler.evaluate(src.get("dts", PackedInt64Array()), src.get("events", []))
 	var lim: Array = Array(Profiler.LIMITATIONS)
+	if String(src.get("source", "")) == "before_interruption":
+		lim.append("Muestras de juego continuo anteriores a la interrupción (%d s de antigüedad), no de esta ejecución." % int(src.get("info", {}).get("stashed_age_s", 0)))
 	if ev["validity"] != "VALID":
 		var cause := String(ev["validity"])
 		if cause == "INVALID_DURATION" and ev.has("needed_us"):
 			cause += ": faltan %d s de juego continuo" % int(ceil(float(ev["needed_us"]) / 1e6))
-		return DResult.make("PERF", "Rendimiento controlado", DResult.SKIP, {"cause": cause, "samples": int(ev["n"]), "limitations": lim, "config": {"min_s": 115}})
+		var info: Dictionary = src.get("info", {})
+		if info.has("last_break"):
+			cause += " · última interrupción: %s" % info["last_break"]
+			if float(info.get("last_break_age_s", -1.0)) >= 0.0:
+				cause += " hace %d s" % int(info["last_break_age_s"])
+		return DResult.make("PERF", "Rendimiento controlado", DResult.SKIP, {"cause": cause, "samples": int(ev["n"]), "limitations": lim, "config": {"min_s": 115, "window": info}})
 	var v := String(ev["verdict_decisive"])
 	var verdict := DResult.PASS if v == "PASS" else (DResult.WARN if v == "REVIEW" else DResult.FAIL)
 	var g: Dictionary = ev["gates"]
@@ -185,16 +253,48 @@ func _visual(a: Dictionary) -> Dictionary:
 		"limitations": ["Renderizado software en escritorio no representa un móvil."] if not bool(a.get("real_renderer", true)) else []})
 
 
-## Consolidated report ZIP, written atomically. Contains the results so far (the export step receives its path).
+## Human-readable summary of a run (the first file anyone opens; also the on-screen text).
+static func render_markdown(overall: String, steps: Array, meta: Dictionary) -> String:
+	var lines := PackedStringArray(["# Diagnóstico completo", "", "**Veredicto: %s**" % overall, ""])
+	lines.append("Compilación: %s · Dispositivo: %s · Motor: %s" % [meta.get("build", "?"), meta.get("device", "?"), meta.get("engine", "?")])
+	lines.append("")
+	lines.append("| Paso | Veredicto | Medido | Causa |")
+	lines.append("|---|---|---|---|")
+	for r in steps:
+		lines.append("| %s | %s | %s | %s |" % [r["id"], r["verdict"], String(r["measured"]).replace("|", "/"), String(r["cause"]).replace("|", "/")])
+	lines.append("")
+	lines.append("Los pasos REPORT, EXPORT y PRESENT se ejecutan después de generar este archivo y se muestran en la aplicación.")
+	lines.append("")
+	lines.append("Reglas: PASS exige evidencia; un paso sin evidencia es SKIP y deja el veredicto global en INCONCLUSIVE.")
+	var limits := {}
+	for r in steps:
+		for l in r["limitations"]:
+			limits[l] = true
+	if not limits.is_empty():
+		lines.append("")
+		lines.append("## Limitaciones")
+		for l in limits:
+			lines.append("- " + String(l))
+	return "\n".join(lines) + "\n"
+
+
+## Self-contained report ZIP, written atomically: summary (REPORT.md), machine-readable steps, the full audit ZIP (if any),
+## and the standard diagnostic bundle (logs, settings, saves, journal, device). It is classified as kind DIAG and exported
+## to Download/FPS/diagnostics/ by the export step.
 func _report() -> Dictionary:
-	var stamp := DiagnosticTools.unique_path(out_dir, "DIAG_full", "zip")
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
-	var body := {"protocol": DResult.PROTOCOL, "steps": results, "overall": DResult.overall(results), "build": ProjectSettings.get_setting("application/config/version", "")}
-	var files := {"full_diagnostic.json": JSON.stringify(body, "\t").to_utf8_buffer(),
-		"README.txt": ("Diagnóstico completo. Veredicto: %s\n" % body["overall"]).to_utf8_buffer()}
+	var out := DiagnosticTools.unique_path(out_dir, "DIAG_full", "zip")
+	var mk := DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(out_dir))
+	var overall := DResult.overall(results)
+	var meta := {"build": ProjectSettings.get_setting("application/config/version", ""), "device": OS.get_model_name(), "engine": Engine.get_version_info()["string"]}
+	var bundle: Dictionary = DiagnosticTools.collect_bundle_files(String(deps.get("journal_path", "user://diagnostics/journal.json")))
+	var files: Dictionary = (bundle["files"] as Dictionary).duplicate()
+	files["REPORT.md"] = render_markdown(overall, results, meta).to_utf8_buffer()
+	files["steps.json"] = JSON.stringify({"protocol": DResult.PROTOCOL, "overall": overall, "meta": meta, "steps": results}, "\t").to_utf8_buffer()
 	var audit_zip := String(last_run.get("audit_zip", ""))
-	var err: int = DiagnosticTools.write_zip_atomic(stamp, files)
+	if audit_zip != "" and FileAccess.file_exists(audit_zip) and FileAccess.get_size(audit_zip) <= DiagnosticTools.MAX_BUNDLE_FILE_BYTES:
+		files["audit/" + audit_zip.get_file()] = FileAccess.get_file_as_bytes(audit_zip)
+	var err: int = mk if mk != OK and mk != ERR_ALREADY_EXISTS else DiagnosticTools.write_zip_atomic(out, files)
 	if err != OK:
 		return DResult.make("REPORT", "Generación del informe", DResult.ERROR, {"cause": "zip_write_failed:%s" % error_string(err)})
-	last_run["zip_path_tmp"] = stamp
-	return DResult.make("REPORT", "Generación del informe", DResult.PASS, {"samples": 1, "evidence": [stamp.get_file() + (" + " + audit_zip.get_file() if audit_zip != "" else "")]})
+	last_run["zip_path_tmp"] = out
+	return DResult.make("REPORT", "Generación del informe", DResult.PASS, {"samples": files.size(), "measured": "%d archivos" % files.size(), "evidence": [out.get_file()]})

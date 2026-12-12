@@ -61,19 +61,15 @@ static func create_ab_test_audit(dir: String, build_id: String) -> String:
 	return path
 
 
-## Logs + settings + saves + journal in one ZIP (kind DIAG). Reads originals, writes only to `out_path` (atomically).
-## Files over MAX_BUNDLE_FILE_BYTES are listed in skipped.txt instead of being loaded whole into memory.
-static func create_diag_bundle(out_path: String, journal_path: String) -> int:
-	var parent := ProjectSettings.globalize_path(out_path.get_base_dir())
-	var mk := DirAccess.make_dir_recursive_absolute(parent)
-	if mk != OK and not DirAccess.dir_exists_absolute(parent):
-		return mk
+## Logs + settings + saves + journal as {files: {zip path: bytes}, skipped: PackedStringArray}. Reads originals only.
+## Files over MAX_BUNDLE_FILE_BYTES are listed instead of being loaded whole into memory; missing folders are optional.
+static func collect_bundle_files(journal_path: String) -> Dictionary:
 	var files := {}
 	var skipped := PackedStringArray()
 	var sources := {"logs": "user://logs", "saves": "user://saves", "diagnostics": journal_path.get_base_dir()}
 	for folder in sources:
 		if not DirAccess.dir_exists_absolute(sources[folder]):
-			continue  # optional directories may not exist yet
+			continue
 		for n in DirAccess.get_files_at(sources[folder]):
 			if n.ends_with(".tmp") or n.ends_with(".part"):
 				continue
@@ -92,7 +88,16 @@ static func create_diag_bundle(out_path: String, journal_path: String) -> int:
 		"created": Time.get_datetime_string_from_system()}, "\t").to_utf8_buffer()
 	if not skipped.is_empty():
 		files["skipped.txt"] = "\n".join(skipped).to_utf8_buffer()
-	return write_zip_atomic(ProjectSettings.globalize_path(out_path), files)
+	return {"files": files, "skipped": skipped}
+
+
+## The bundle as one ZIP (kind DIAG), written atomically to `out_path`.
+static func create_diag_bundle(out_path: String, journal_path: String) -> int:
+	var parent := ProjectSettings.globalize_path(out_path.get_base_dir())
+	var mk := DirAccess.make_dir_recursive_absolute(parent)
+	if mk != OK and not DirAccess.dir_exists_absolute(parent):
+		return mk
+	return write_zip_atomic(ProjectSettings.globalize_path(out_path), collect_bundle_files(journal_path)["files"])
 
 
 ## Snapshot of the live runtime.log (it keeps growing, so the automatic scan skips it). "" on any failure.

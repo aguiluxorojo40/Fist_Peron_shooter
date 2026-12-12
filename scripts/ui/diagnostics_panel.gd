@@ -7,6 +7,7 @@ extends CanvasLayer
 
 signal audit_requested
 signal full_diagnostic_requested
+signal run_cancel_requested
 signal closed
 
 const BUTTON_HEIGHT := 64
@@ -427,7 +428,7 @@ func action_state(id: String) -> Dictionary:
 			if not service.backend.has_method("selftest"):
 				return {"enabled": false, "reason": "Este almacenamiento (%s) no tiene autoprueba; solo existe en Android." % service.backend.backend_name()}
 		"cancel":
-			if not busy:
+			if not busy and not audit_running:
 				return {"enabled": false, "reason": "No hay ninguna tarea que cancelar."}
 		"import_dir", "import_saf", "bundle":
 			if busy:
@@ -470,7 +471,7 @@ func _update_actions() -> void:
 		b.tooltip_text = String(s["reason"])
 		if b.disabled and ACTIONS.get(cur, []).has(id):
 			reasons.append("%s: %s" % [LABELS[id], s["reason"]])
-	(_buttons["cancel"] as Button).visible = bool(service.get_status()["busy"])
+	(_buttons["cancel"] as Button).visible = bool(service.get_status()["busy"]) or audit_running
 	_hint.text = "" if reasons.is_empty() else "No disponible → " + "  ·  ".join(reasons.slice(0, 2))
 	_hint.visible = _hint.text != ""
 
@@ -698,6 +699,7 @@ func _on_button(id: String) -> void:
 		"selftest": _report_enqueue(service.run_selftest(), "Autoprueba de almacenamiento en curso…")
 		"cancel":
 			service.cancel()
+			run_cancel_requested.emit()  # also stops a running audit / full diagnostic (their next frame; partial results are kept)
 			_result.text = "Cancelación solicitada: la tarea se detendrá en cuanto termine el paso actual."
 		"share_sel": _show_share(service.share_entry(_selected_sha))
 		"share_last": _show_share(service.share_last())

@@ -3,8 +3,11 @@ extends Node
 ## Loads the real main scene, plays a scripted loop (walk, turn, jump, shoot, reload) for N seconds and prints the
 ## PerfMonitor snapshot as JSON. Usage: godot --path . res://scenes/diagnostics/perf_probe_cli.tscn -- --seconds=10 --out=/abs/file.json
 
+## Public so a caller (tools/audit/run_full_diag) can reuse this scripted loop as REAL gameplay before a diagnostic.
+signal finished(data: Dictionary)
+var quit_when_done := true
 var _elapsed := 0.0
-var _seconds := 10.0
+var seconds := 10.0
 var _out := ""
 var _player: PlayerController
 var _without_rig := false
@@ -16,7 +19,7 @@ var _quality := ""
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--seconds="):
-			_seconds = float(arg.trim_prefix("--seconds="))
+			seconds = float(arg.trim_prefix("--seconds="))
 		elif arg.begins_with("--scale3d="):
 			_scale = float(arg.trim_prefix("--scale3d="))
 		elif arg.begins_with("--quality="):
@@ -62,7 +65,7 @@ func _process(delta: float) -> void:
 	else:
 		Input.action_release("reload")
 	_player.apply_look_radians(Vector2(sin(_elapsed) * 0.02, 0.0))
-	if _elapsed >= _seconds:
+	if _elapsed >= seconds:
 		var data: Dictionary = PerfMonitor.snapshot()
 		data["scripted_seconds"] = _elapsed
 		data["window_px"] = str(get_tree().root.size)
@@ -74,4 +77,7 @@ func _process(delta: float) -> void:
 				f.store_string(text)
 		for action in ["move_forward", "fire", "jump", "reload"]:
 			Input.action_release(action)
-		get_tree().quit(0)
+		_player = null
+		finished.emit(data)
+		if quit_when_done:
+			get_tree().quit(0)

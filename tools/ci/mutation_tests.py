@@ -41,12 +41,17 @@ MUTATIONS = [
     ("orchestrator_allows_reentry", "scripts/diagnostics/core/diagnostic_orchestrator.gd", '	if running:\n		return {"accepted": false', '	if false:\n		return {"accepted": false', "stab"),
     ("orchestrator_ignores_cancel", "scripts/diagnostics/core/diagnostic_orchestrator.gd", '		if _cancel:\n			results.append', '		if false:\n			results.append', "stab"),
     ("mechanics_skip_is_pass", "scripts/diagnostics/core/gameplay_validator.gd", '			verdict = _worse(verdict, DResult.SKIP)\n			notes.append("%s ausente" % id)', '			notes.append("%s ausente" % id)', "stab"),
-    ("empty_log_is_pass", "scripts/diagnostics/core/runtime_monitor.gd", '	if seen == 0:\n		verdict = DResult.SKIP', '	if false:\n		verdict = DResult.SKIP', "stab"),
+    ("engine_errors_ignored", "scripts/diagnostics/core/runtime_monitor.gd", '	if errors > 0:\n		verdict = DResult.FAIL', '	if false:\n		verdict = DResult.FAIL', "stab"),
+    ("engine_no_data_is_pass", "scripts/diagnostics/core/runtime_monitor.gd", '	if before.is_empty() or after.is_empty():', '	if false:', "stab"),
     ("perfstats_cache_not_invalidated", "scripts/diagnostics/perf_stats.gd", "	_sorted_valid = false\n	_total_frames += 1", "	_total_frames += 1", "godot"),
     ("perfstats_sum_not_adjusted_on_trim", "scripts/diagnostics/perf_stats.gd", "			_window_sum_ms -= v\n", "", "godot"),
     ("log_reentry_not_guarded", "scripts/core/log_service.gd", "	if _append_thread_id == me:", "	if false:", "godot"),
     ("log_error_not_flushed", "scripts/core/log_service.gd", "		if level >= Level.WARNING:\n			_file.flush()", "		if false:\n			_file.flush()", "godot"),
     ("monitors_not_unregistered", "scripts/core/perf_monitor.gd", "		if Performance.has_custom_monitor(id):\n			Performance.remove_custom_monitor(id)", "		pass", "godot"),
+    ("log_torn_line_not_sealed", "scripts/core/log_service.gd", "			if last != 10:", "			if false:", "godot"),
+    ("log_reader_uses_parse_string", "scripts/core/log_service.gd", "			var json := JSON.new()  # JSON.parse_string would report an engine ERROR for every torn line\n			if json.parse(line) == OK and json.data is Dictionary and String((json.data as Dictionary).get(\"session_id\", \"\")) == _session_id:", "			var parsed: Variant = JSON.parse_string(line)\n			if parsed is Dictionary and String(parsed.get(\"session_id\", \"\")) == _session_id:", "godot"),
+    ("perf_break_not_stashed", "scripts/core/perf_monitor.gd", "	if stats.segment_seconds() >= MIN_STASH_SECONDS:", "	if false:", "godot"),
+    ("focus_loss_not_invalidating", "scripts/core/perf_monitor.gd", "			_invalidate(\"FOCUS_LOST\")", "			pass", "godot"),
 ]
 
 

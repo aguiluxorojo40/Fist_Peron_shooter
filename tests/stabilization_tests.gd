@@ -440,6 +440,7 @@ func _t_selftest_serialized() -> void:
 	await get_tree().process_frame
 	var snap := svc.task_snapshot()
 	_expect(snap["op"] == "selftest" and snap["state"] == "COMPLETED" and snap["summary"]["verification"] == "ok", "self-test task reports its verification")
+	be.on_write = Callable()  # break the cycle backend -> lambda -> backend (a RefCounted cycle is never freed)
 	svc.queue_free()
 
 
@@ -739,7 +740,7 @@ func _good_deps(dir: String) -> Dictionary:
 		"storage": func(): return {"ok": true, "details": "selftest ok"},
 		"perf": func(): return {"dts": _series(7200, 16667), "events": []},
 		"audit": func(): return {"zip_path": dir.path_join("a.zip"), "summary": {"overall": "PASS", "complete": true, "tests": 20, "skipped": []}, "results": res},
-		"engine": func(): return PackedStringArray(['{"level":"INFO","message":"x"}']),
+		"engine": func(): return {"errors": 3, "warnings": 1, "recent": ["old"]},  # cumulative and unchanged: nothing new during the run
 		"export": func(p): return {"ok": FileAccess.file_exists(p), "state": "exported", "details": p.get_file()},
 	}
 
@@ -780,21 +781,42 @@ func _t_orchestrator() -> void:
 	o.deps = d
 	r = await o.run_all()
 	_expect(r["results"][4]["verdict"] == "SKIP" and r["results"][3]["verdict"] == "WARN" and r["overall"] != "PASS", "orch: skipped V18 is not PASS")
-	# Engine errors in the log fail the engine step.
+	# Errors raised while the diagnostic ran fail the engine step; errors from before it started do not.
 	d = _good_deps(dir)
-	d["engine"] = func(): return PackedStringArray(['{"level":"ERROR","message":"boom"}', "not json"])
+	var tally := {"n": 0}
+	d["engine"] = func():
+		tally["n"] += 1
+		return {"errors": 3 + (1 if tally["n"] > 1 else 0), "warnings": 1, "recent": ["old", "boom"] if tally["n"] > 1 else ["old"]}
 	o = Orch.new()
 	o.out_dir = dir
 	o.deps = d
 	r = await o.run_all()
-	_expect(r["results"][5]["verdict"] == "FAIL" and r["overall"] == "FAIL", "orch: engine error -> FAIL")
-	# Empty log is SKIP, not PASS.
-	d["engine"] = func(): return PackedStringArray()
+	_expect(r["results"][5]["verdict"] == "FAIL" and r["overall"] == "FAIL" and "boom" in r["results"][5]["evidence"], "orch: error during the run -> FAIL with its message")
+	d = _good_deps(dir)
+	tally["n"] = 0
+	d["engine"] = func():
+		tally["n"] += 1
+		return {"errors": 0, "warnings": 2 if tally["n"] > 1 else 0, "recent": []}
 	o = Orch.new()
 	o.out_dir = dir
 	o.deps = d
 	r = await o.run_all()
-	_expect(r["results"][5]["verdict"] == "SKIP", "orch: empty log is SKIP")
+	_expect(r["results"][5]["verdict"] == "WARN", "orch: new warnings -> WARN")
+	# Logger unavailable is SKIP, never PASS.
+	d["engine"] = func(): return {}
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect(r["results"][5]["verdict"] == "SKIP", "orch: no logger data is SKIP")
+	# A short perf window names what interrupted it.
+	d = _good_deps(dir)
+	d["perf"] = func(): return {"dts": _series(600, 16667), "events": [], "info": {"last_break": "FOCUS_LOST", "last_break_age_s": 10.0}}
+	o = Orch.new()
+	o.out_dir = dir
+	o.deps = d
+	r = await o.run_all()
+	_expect("FOCUS_LOST" in String(r["results"][2]["cause"]), "orch: perf SKIP names the last interruption")
 	# GameplayValidator on its own: absent or skipped required tests never give PASS.
 	var Gv = preload("res://scripts/diagnostics/core/gameplay_validator.gd")
 	_expect(Gv.from_audit([{"id": "V06", "verdict": "PASS"}, {"id": "V07", "verdict": "PASS"}])["verdict"] == "SKIP", "mechanics: missing V18 -> SKIP")
@@ -832,6 +854,7 @@ func _t_orchestrator() -> void:
 	o.out_dir = dir
 	o.deps = d
 	r = await o.run_all()
+	holder["o"] = null  # break the cycle orchestrator -> deps -> lambda -> holder -> orchestrator
 	_expect(r["overall"] == "CANCELLED", "orch: cancel -> CANCELLED")
 	for i in range(4, 9):
 		_expect(r["results"][i]["verdict"] == "CANCELLED", "orch: step %d cancelled after cancel" % i)

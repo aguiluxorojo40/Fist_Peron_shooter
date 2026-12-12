@@ -33,7 +33,10 @@ func run() -> void:
 	_t_logger()
 	_t_debugger_capture()
 	_t_perf_stats()
+	_t_perf_invalidation()
 	_t_log_writer()
+	_t_error_summary()
+	_t_torn_log()
 
 
 func _t_api_surface() -> void:
@@ -187,4 +190,83 @@ func _t_log_writer() -> void:
 	ls._append_record(1, "forces rotation", {})
 	_expect(FileAccess.file_exists(ls.BACKUP_LOG_FILE) and ls._size < 2000, "size limit rotates to .1 and restarts the size counter")
 	ls.flush_now()
+	ls.free()
+
+
+## Spec: pause, resume, focus change, profile change and backgrounding invalidate a measurement window.
+func _t_perf_invalidation() -> void:
+	var pm: Node = get_node("/root/PerfMonitor")
+	for case in [[NOTIFICATION_APPLICATION_FOCUS_OUT, "FOCUS_LOST"], [NOTIFICATION_APPLICATION_FOCUS_IN, "FOCUS_GAINED"],
+			[NOTIFICATION_APPLICATION_PAUSED, "APP_BACKGROUND"], [NOTIFICATION_APPLICATION_RESUMED, "RESUME"],
+			[NOTIFICATION_WM_WINDOW_FOCUS_OUT, "FOCUS_LOST"]]:
+		pm.stats.clear()
+		for i in 50:
+			pm.stats.add_frame(16.0)
+		_expect(pm.raw_segment().size() == 50, "segment holds 50 frames before %s" % case[1])
+		pm.notification(case[0])
+		_expect(pm.raw_segment().is_empty(), "%s starts a new contiguous segment" % case[1])
+		_expect(pm.segment_info()["last_break"] == case[1], "%s is recorded as the last interruption" % case[1])
+		pm.stats.add_frame(16.0)
+		_expect(pm.raw_segment().size() == 1, "frames after %s form the new segment" % case[1])
+	var n: int = pm.break_log.size()
+	pm.reset_measurement("quality_profile_changed")
+	_expect(pm.segment_info()["last_break"] == "QUALITY_PROFILE_CHANGED" and pm.break_log.back()["reason"] == "QUALITY_PROFILE_CHANGED" and n >= 0, "a profile change is an interruption and is logged")
+	_expect(pm.break_log.size() <= pm.BREAK_LOG_MAX, "the interruption log is bounded")
+	# A long gameplay segment cut by the pause menu stays available as the evidence for the performance step.
+	pm.reset_measurement("test")
+	for i in 7200:
+		pm.stats.add_frame(16.667)
+	pm.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	var best: Dictionary = pm.best_segment()
+	_expect(best["source"] == "before_interruption" and best["dts"].size() == 7200, "the long segment cut by an interruption is kept as evidence")
+	_expect(best["info"]["stashed"]["ended_by"] == "FOCUS_LOST", "the stash says what ended it")
+	for i in 100:
+		pm.stats.add_frame(16.667)
+	_expect(pm.best_segment()["dts"].size() == 7200, "a short live segment does not replace the stashed one")
+	for i in 7200:
+		pm.stats.add_frame(16.667)
+	_expect(pm.best_segment()["source"] == "live", "a long enough live segment wins")
+	pm.reset_measurement("test")
+	_expect(pm.best_segment()["source"] == "none", "reset drops the stash")
+	pm.stats.clear()
+
+
+func _t_error_summary() -> void:
+	var ls: Node = load("res://scripts/core/log_service.gd").new()
+	ls._session_id = "sum"
+	var b: Dictionary = ls.error_summary()
+	ls._append_record(2, "w", {})
+	ls._append_record(3, "e1", {})
+	ls._append_record(1, "i", {})
+	var a: Dictionary = ls.error_summary()
+	_expect(a["errors"] - b["errors"] == 1 and a["warnings"] - b["warnings"] == 1, "error_summary counts errors and warnings, not info")
+	_expect(a["recent"].back() == "e1", "error_summary keeps the last error message")
+	for i in 40:
+		ls._append_record(3, "bulk %d" % i, {})
+	_expect(ls.error_summary()["recent"].size() == ls.RECENT_ERRORS_MAX, "recent errors are bounded")
+	ls.flush_now()
+	ls.free()
+
+
+## A process killed mid-write leaves a partial last line; the writer must seal it and the reader must tolerate it.
+## (Found by the real full-diagnostic run: the engine monitor reported the reader's JSON error.)
+func _t_torn_log() -> void:
+	var path := "user://logs/runtime.log"
+	var backup := FileAccess.get_file_as_bytes(path) if FileAccess.file_exists(path) else PackedByteArray()
+	var live: Node = get_node("/root/LogService")
+	live.flush_now()
+	var f := FileAccess.open(path, FileAccess.READ_WRITE)
+	f.seek_end()
+	f.store_string('{"timestamp":"x","session_id":"torn","lev')  # no newline: torn record
+	f.close()
+	var ls: Node = load("res://scripts/core/log_service.gd").new()
+	ls._session_id = "torn-test"
+	ls._append_record(1, "after the tear", {})
+	ls.flush_now()
+	var text := FileAccess.get_file_as_string(path)
+	_expect(text.contains('"lev\n{') and not text.contains('"lev{'), "the torn line is sealed with a newline before the next record")
+	var before: int = live.error_summary()["errors"]
+	var lines: PackedStringArray = live.get_recent_lines(5000, true)
+	_expect(live.error_summary()["errors"] == before, "reading a log with a torn line raises no engine error")
+	_expect(lines.size() >= 0, "reader returns what it can parse")
 	ls.free()

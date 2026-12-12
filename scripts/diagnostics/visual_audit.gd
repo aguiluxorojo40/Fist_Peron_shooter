@@ -28,6 +28,7 @@ var _frame_ms := PackedFloat32Array()
 var _running := false
 var _steps: Array[Dictionary] = []
 var _current_title := ""
+const Profiler = preload("res://scripts/diagnostics/core/performance_profiler.gd")
 var _pre_audit_perf := {}
 ## Cancellation and per-step budget. A cancelled/timed-out step makes `_grab` return null and `_physics_frames` return at
 ## once (steps already treat "no image" as SKIP), and its result is replaced by CANCELLED/ERROR: never by a PASS.
@@ -1508,43 +1509,33 @@ func _v16_touch_look() -> void:
 
 ## Gameplay performance seen by PerfMonitor BEFORE the audit started (no captures, no sandbox). Empty if the game
 ## was not played (CLI runs, or the audit was started right after boot).
+## Pre-audit gameplay series (taken first: afterwards the audit's own load pollutes the numbers). The acceptance
+## criteria are NOT duplicated here: PerformanceProfiler (spec G1-G8) is the single implementation, shared with the
+## full-diagnostic PERF step.
 func _snapshot_gameplay_perf() -> Dictionary:
 	if not get_tree().root.has_node("PerfMonitor"):
 		return {}
-	var monitor := get_tree().root.get_node("PerfMonitor")
-	var data: Dictionary = monitor.call("snapshot")
-	data["p99_ms"] = monitor.stats.percentile_ms(99.0)
-	return data
+	return get_tree().root.get_node("PerfMonitor").call("best_segment")
 
 
 func _v17_gameplay_perf() -> void:
-	var snap := _pre_audit_perf
-	var window := int(snap.get("window", 0))
-	var duration_sec := float(snap.get("window_duration_sec", 0.0))
-	if duration_sec < 115.0:
-		report.add_result("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", "renderer", AuditReport.SKIP, {
-			"gameplay_frames_seen": window,
-			"gameplay_duration_sec": duration_sec,
-			"required_duration_sec": 115.0,
-		}, "Muestra insuficiente: se requieren al menos 115 s de juego medido para validar el protocolo fisico de 2 minutos. No se emite PASS con sesiones cortas.")
+	var title := "Rendimiento de juego previo a la auditoria (sin instrumentacion)"
+	var seg: Dictionary = _pre_audit_perf
+	var ev: Dictionary = Profiler.evaluate(seg.get("dts", PackedInt64Array()), [])
+	var info: Dictionary = seg.get("info", {})
+	if ev["validity"] != "VALID":
+		report.add_result("V17", title, "renderer", AuditReport.SKIP, {
+			"gameplay_frames_seen": int(ev["n"]), "gameplay_duration_sec": float(ev["T_us"]) / 1e6, "required_duration_sec": 115.0,
+			"validity": ev["validity"], "last_interruption": info.get("last_break", ""),
+		}, "Muestra insuficiente (%s): se requieren al menos 115 s de juego continuo. No se emite PASS con sesiones cortas." % ev["validity"])
 		return
-	var avg_fps := float(snap.get("avg_fps", 0.0))
-	var p50 := float(snap.get("p50_ms", 0.0))
-	var p95 := float(snap.get("p95_ms", 0.0))
-	var details := {}
-	for key in snap:
-		details[key] = snap[key]
-	details["quality_profile"] = str(GameSettings.quality)
-	details["target_30fps_ms"] = 33.3
-	details["target_30fps_average_fps"] = 30.0
-	details["acceptance_rule"] = "avg_fps >= 30.0 AND p95_ms <= 33.3"
-	var passed := avg_fps >= 30.0 and p95 <= 33.3
-	var verdict := AuditReport.PASS if passed else AuditReport.WARN
-	var note := "Juego medido %.1f s en %d frames: %.2f FPS de media, mediana %.2f ms, P95 %.2f ms, P99 %.2f ms, max %.2f ms. Perfil %s." % [
-		duration_sec, window, avg_fps, p50, p95, float(snap.get("p99_ms", 0.0)), float(snap.get("max_ms", 0.0)), str(GameSettings.quality)]
-	if not passed:
-		note += " NO CUMPLE 30 FPS ESTABLES: se exige simultaneamente media >=30 FPS y P95 <=33.3 ms."
-	report.add_result("V17", "Rendimiento de juego previo a la auditoria (sin instrumentacion)", "renderer", verdict, details, note)
+	var g: Dictionary = ev["gates"]
+	var verdict := AuditReport.PASS if ev["verdict_decisive"] == "PASS" else AuditReport.WARN
+	var details := {"gates": g, "quality_profile": str(GameSettings.quality), "source": seg.get("source", ""), "certification": ev["certification"], "spec": ev["spec"]}
+	var note := "Juego medido %.1f s en %d frames: P95 %.2f ms, P99 %.2f ms, racha lenta maxima %d. Veredicto %s (%s). Perfil %s." % [
+		float(ev["T_us"]) / 1e6, int(ev["n"]), float(g["G2"]["p95_us"]) / 1000.0, float(g["G3"]["p99_us"]) / 1000.0, int(g["G6"]["longest_streak"]),
+		ev["verdict_decisive"], ev["certification"], str(GameSettings.quality)]
+	report.add_result("V17", title, "renderer", verdict, details, note)
 
 
 ## Real chain on real scenes: input action -> HitscanWeapon -> raycast -> TrainingDummy.take_damage -> flash ->

@@ -13,6 +13,17 @@ var _since_report := 0.0
 var _warmup_remaining := WARMUP_SECONDS
 var _combat_until_usec := 0
 var _last_tick_usec := 0
+## Why the current contiguous segment started (spec: pause, resume, focus change, profile change and backgrounding
+## invalidate a measurement window). `last_break` = {reason, at_usec}; `break_log` keeps the last events for the report.
+var last_break := {"reason": "start", "at_usec": 0}
+var break_log: Array[Dictionary] = []
+const BREAK_LOG_MAX := 32
+## Longest recent contiguous segment that reached the minimum measurement length before something interrupted it. The
+## diagnostic is launched from the PAUSE menu, so the live segment is always freshly cut: without this the performance
+## step could never have evidence.
+const MIN_STASH_SECONDS := 115.0
+var _stash := PackedInt64Array()
+var _stash_info := {}
 
 
 ## Metrics Godot's own Performance singleton does not provide (windowed percentiles of the real frame interval and the
@@ -45,11 +56,11 @@ func _process(delta: float) -> void:
 	var interval_us := now - _last_tick_usec if _last_tick_usec > 0 else 0
 	_last_tick_usec = now
 	if get_tree().paused:
-		stats.mark_break()
+		_invalidate("PAUSE", false)
 		return
 	if _warmup_remaining > 0.0:
 		_warmup_remaining = maxf(_warmup_remaining - delta, 0.0)
-		stats.mark_break()
+		_invalidate("WARMUP", false)
 		return
 	if interval_us <= 0:
 		return
@@ -61,6 +72,60 @@ func _process(delta: float) -> void:
 	if _since_report >= REPORT_INTERVAL_SEC:
 		_since_report = 0.0
 		log_summary("periodic")
+
+
+## Starts a new contiguous segment. `_last_tick_usec` is zeroed so the first interval after the gap (which contains the
+## gap itself) is discarded instead of polluting the series. Repeated calls with the same reason do not spam the log.
+func _invalidate(reason: String, log_event := true) -> void:
+	if last_break["reason"] == reason and not log_event:
+		stats.mark_break()
+		_last_tick_usec = 0
+		return
+	if stats.segment_seconds() >= MIN_STASH_SECONDS:
+		_stash = stats.segment_us()
+		_stash_info = {"seconds": stats.segment_seconds(), "ended_by": reason, "ended_at_usec": Time.get_ticks_usec()}
+	stats.mark_break()
+	_last_tick_usec = 0
+	_log_break(reason)
+
+
+func _log_break(reason: String) -> void:
+	last_break = {"reason": reason, "at_usec": Time.get_ticks_usec()}
+	break_log.append(last_break)
+	if break_log.size() > BREAK_LOG_MAX:
+		break_log.remove_at(0)
+
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			_invalidate("FOCUS_LOST")
+		NOTIFICATION_APPLICATION_FOCUS_IN, NOTIFICATION_WM_WINDOW_FOCUS_IN:
+			_invalidate("FOCUS_GAINED")
+		NOTIFICATION_APPLICATION_PAUSED:
+			_invalidate("APP_BACKGROUND")
+		NOTIFICATION_APPLICATION_RESUMED:
+			_invalidate("RESUME")
+
+
+## State of the measurement window for reports: how long it has been contiguous and what interrupted the previous one.
+func segment_info() -> Dictionary:
+	return {"seconds": stats.segment_seconds(), "frames": stats.segment_us().size(), "last_break": last_break["reason"],
+		"last_break_age_s": float(Time.get_ticks_usec() - int(last_break["at_usec"])) / 1e6 if int(last_break["at_usec"]) > 0 else -1.0,
+		"events": break_log.duplicate()}
+
+
+## The series a performance verdict may use: the live segment if long enough, else the stashed one that an interruption
+## (typically the pause menu itself) cut off. Returns {dts, source, info}; `source` is "live", "before_interruption" or "none".
+func best_segment() -> Dictionary:
+	var live := stats.segment_us()
+	var live_s := stats.segment_seconds()
+	if live_s >= MIN_STASH_SECONDS or _stash.is_empty():
+		return {"dts": live, "source": "live" if not live.is_empty() else "none", "info": segment_info()}
+	var info := segment_info()
+	info["stashed"] = _stash_info
+	info["stashed_age_s"] = float(Time.get_ticks_usec() - int(_stash_info.get("ended_at_usec", 0))) / 1e6
+	return {"dts": _stash, "source": "before_interruption", "info": info}
 
 
 ## Contiguous gameplay intervals (µs) since the last pause/warm-up/reset: the input of PerformanceProfiler.
@@ -90,6 +155,10 @@ func snapshot() -> Dictionary:
 
 func reset_measurement(reason: String = "manual") -> void:
 	stats.clear()
+	_stash = PackedInt64Array()
+	_stash_info = {}
+	_last_tick_usec = 0
+	_log_break(reason.to_upper())
 	_reset_phase_stats()
 	_since_report = 0.0
 	_warmup_remaining = WARMUP_SECONDS

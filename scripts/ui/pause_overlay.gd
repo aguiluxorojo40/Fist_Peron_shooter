@@ -34,6 +34,8 @@ var navigator: Node
 const Orchestrator = preload("res://scripts/diagnostics/core/diagnostic_orchestrator.gd")
 
 var _audit_running := false
+var _audit_orch
+var _audit_current: VisualAudit
 var _diagnostics: DiagnosticsPanel
 var _center: Container
 var _panel: Container
@@ -186,6 +188,7 @@ func open_diagnostics() -> DiagnosticsPanel:
 			_diagnostics.navigator = navigator
 		_diagnostics.audit_requested.connect(func(): start_visual_audit())
 		_diagnostics.full_diagnostic_requested.connect(func(): start_full_diagnostic())
+		_diagnostics.run_cancel_requested.connect(cancel_run)
 		add_child(_diagnostics)
 	_diagnostics.open_home()
 	return _diagnostics
@@ -199,27 +202,8 @@ func start_full_diagnostic() -> Dictionary:
 	_set_buttons_disabled(true)
 	_push_audit_state(true, "Diagnóstico completo en curso…")
 	var orch = Orchestrator.new()
-	var holder := {"audit": null}
-	orch.deps = {
-		"env": func(): return Orchestrator.probe_environment(),
-		"storage": func(): return await _full_diag_storage(),
-		"perf": func(): return {"dts": PerfMonitor.raw_segment(), "events": []},
-		"audit": func():
-			var a := VisualAudit.new()
-			holder["audit"] = a
-			add_child(a)
-			a.progress.connect(_on_audit_progress)
-			var r: Dictionary = await a.run()
-			a.queue_free()
-			holder["audit"] = null
-			_audit_preview.visible = false
-			return r,
-		"cancel_audit": func():
-			if holder["audit"] != null and is_instance_valid(holder["audit"]):
-				holder["audit"].cancel(),
-		"engine": func(): return LogService.get_recent_lines(500, true),
-		"export": func(path): return await _full_diag_export(path),
-	}
+	orch.deps = Orchestrator.real_deps(self, export_service, _on_audit_progress)
+	_audit_orch = orch
 	orch.step_changed.connect(func(i, id, st): _push_audit_state(true, "Diagnóstico %d/9 · %s · %s" % [i + 1, id, st]))
 	var result: Dictionary = await orch.run_all()
 	var lines := PackedStringArray()
@@ -233,25 +217,12 @@ func start_full_diagnostic() -> Dictionary:
 	return result
 
 
-func _full_diag_storage() -> Dictionary:
-	if export_service == null:
-		return {"ok": false, "details": "Servicio de exportación no disponible"}
-	var t := export_service.run_selftest()
-	if not bool(t.get("accepted", false)):
-		return {"ok": false, "details": "Autoprueba rechazada: %s" % t.get("reason", "")}
-	var s: Dictionary = await export_service.job_finished
-	return {"ok": String(s.get("verification", "")) == "ok", "details": "autoprueba %s" % s.get("verification", "?")}
-
-
-func _full_diag_export(path: String) -> Dictionary:
-	if export_service == null:
-		return {"ok": false, "state": "unavailable", "details": "Servicio no disponible"}
-	export_service.notify_new_file(path)
-	var s: Dictionary = await export_service.job_finished
-	var origin := export_service.describe_origin(path)
-	var phase := String(origin.get("phase", ""))
-	var ok := phase == "exported" and int(s.get("failed", 0)) == 0
-	return {"ok": ok, "state": phase, "details": "exportación %s" % phase}
+## Stops the running diagnostic (full or audit-only) at its next safe point; completed steps and partial evidence stay.
+func cancel_run() -> void:
+	if _audit_orch != null and _audit_orch.running:
+		_audit_orch.cancel()
+	elif _audit_current != null and is_instance_valid(_audit_current):
+		_audit_current.cancel()
 
 
 func is_audit_running() -> bool:
@@ -275,10 +246,12 @@ func start_visual_audit() -> Dictionary:
 	_audit_preview.visible = true
 	_push_audit_state(true, "Auditoría en curso. Puedes volver atrás: seguirá ejecutándose.")
 	var audit := VisualAudit.new()
+	_audit_current = audit
 	add_child(audit)
 	audit.progress.connect(_on_audit_progress)
 	var result: Dictionary = await audit.run()
 	audit.queue_free()
+	_audit_current = null
 	_audit_preview.visible = false  # only useful while the audit runs; hiding it keeps the menu inside the screen
 	# The clipboard states the PUBLIC path only once the export is confirmed; until then it says the export is pending.
 	# The private ZIP path never leaves the technical details.
