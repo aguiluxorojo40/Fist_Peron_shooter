@@ -138,7 +138,7 @@ una línea por resultado.
 
 | Categoría | APK C `bb6fc6d` | Punto de control `f400621` | Ahora |
 |---|---|---|---|
-| Producción GDScript (`scripts/`) | 54 / 7094 | 61 / 9061 | 61 / 9220 |
+| Producción GDScript (`scripts/`) | 54 / 7094 | 61 / 9061 | 61 / 9309 |
 | Escenas de producción (`scenes/*.tscn`) | 13 / 801 | 13 / 801 | 13 / 801 |
 | Producción Java (`android_plugin/**/src/main`) | 9 / 1357 | 9 / 1357 | 9 / 1357 |
 | Pruebas (`tests/`, `tools/ci/`, tests Java) | 21 / 4364 | 24 / 5993 | 25 / 6293 |
@@ -153,6 +153,17 @@ segmento) mientras se eliminaban duplicidades (criterio V17, análisis de log, C
 El objetivo de "menos código" respecto a la APK C no se ha cumplido en producción: la estabilización añadió funcionalidad. Lo que sí baja es el coste de
 ejecución (log 77→9 µs/registro; estadísticas 78→20 µs/fotograma) y el número de implementaciones por responsabilidad.
 
-### 8.9 Estado de verificación
-Ver §9.
+### 8.9 Estado de verificación (HEAD de esta tanda)
+
+| Verificación | Resultado |
+|---|---|
+| Suite completa headless | PASS: 5629 aserciones, 0 fallos, sin aviso de  |
+| Mutaciones (lista completa re-ejecutada tras todos los cambios) | 46 de 46 detectadas, 0 rotas |
+| Godot CI en  (push) | success: validación + auditoría visual de escritorio |
+| Workflow  en  (, keystore desechable generado en el job, sin APK entregable) | success: pruebas JVM + exportación Gradle verificada (firma con la clave desechable, sin INTERNET, plugin empaquetado) y pruebas instrumentadas MediaStore en emulador API 29 y API 34 |
+| Diagnóstico completo con colaboradores reales (Xvfb, 125 s de juego real) | ejecutado; resultados en §8.5 |
+|  tras la fusión de  | auditoría real: 20 resultados, V18 y V19 PASS |
+| Dispositivo OPPO / Remote Inspector / Visual Profiler / depuración remota / tamaño de APK / preset de ingeniería exportado | **NOT TESTED** |
+
+Nota: el workflow Android se ejecutó sobre ; los commits posteriores solo tocan , herramientas y documentación (sin cambios en Java ni en ).
 
