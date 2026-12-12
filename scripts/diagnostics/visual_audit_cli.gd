@@ -17,8 +17,8 @@ func _run() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--only="):
 			audit.only_ids = PackedStringArray(arg.trim_prefix("--only=").split(","))
-		elif arg.begins_with("--max-fps="):
-			Engine.max_fps = int(arg.trim_prefix("--max-fps="))  # real frame-rate cap for calibration runs
+		elif arg.begins_with("--pace-fps="):
+			add_child(FramePacer.new(int(arg.trim_prefix("--pace-fps="))))  # real frame cadence for calibration runs
 	add_child(audit)
 	var result: Dictionary = await audit.run(out_dir)
 	for r in audit.report.results:
@@ -27,3 +27,22 @@ func _run() -> void:
 	print("VISUAL_AUDIT_REAL_RENDERER=", result["real_renderer"])
 	print(result["clipboard"])
 	get_tree().quit(0 if int(result["write_error"]) == OK else 2)
+
+
+## Calibration helper: stretches every REAL frame to 1/fps by sleeping at the end of the process phase, so the audit
+## renders at a genuine, controlled cadence (an upper bound on FPS: a renderer slower than the target stays slower).
+class FramePacer:
+	extends Node
+	var target_us := 0
+	var _frame_start := 0
+
+	func _init(fps: int) -> void:
+		target_us = int(1e6 / maxi(fps, 1))
+		process_priority = 100000
+		process_mode = Node.PROCESS_MODE_ALWAYS
+
+	func _process(_delta: float) -> void:
+		var now := Time.get_ticks_usec()
+		if _frame_start > 0 and now - _frame_start < target_us:
+			OS.delay_usec(target_us - (now - _frame_start))
+		_frame_start = Time.get_ticks_usec()

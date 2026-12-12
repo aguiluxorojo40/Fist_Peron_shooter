@@ -36,6 +36,12 @@ static func evaluate(samples: Array, ctx: Dictionary) -> Dictionary:
 		sorted.sort()
 		out["median_interval_us"] = sorted[sorted.size() / 2]
 		out["window_us"] = int(samples[samples.size() - 1]["t_us"]) - fire_t
+	# Capture synchronisation: consecutive drawn frames must have consecutive render ids. A jump means a frame was drawn
+	# that the instrument never saw: it could have been the one that showed the effect.
+	var missed := 0
+	for i in range(1, samples.size()):
+		missed += maxi(int(samples[i]["draw_id"]) - int(samples[i - 1]["draw_id"]) - 1, 0)
+	out["missed_draws"] = missed
 	var active_n := 0
 	var peak := -1.0
 	var peak_diff := 0.0
@@ -77,12 +83,19 @@ static func evaluate(samples: Array, ctx: Dictionary) -> Dictionary:
 	if not bool(ctx.get("activated", false)):
 		return _r(out, "FAIL_NOT_ACTIVATED", "el disparo se registro pero el efecto no se activo")
 	if active_n == 0:
-		return _r(out, "FAIL_NOT_DRAWN", "el efecto se activo y termino sin estar activo en ningun frame dibujado (intervalo mediano %d us, duracion %d us)" % [int(out["median_interval_us"]), dur])
+		return _fail(out, missed, "FAIL_NOT_DRAWN", "el efecto se activo y termino sin estar activo en ningun frame dibujado (intervalo mediano %d us, duracion %d us)" % [int(out["median_interval_us"]), dur])
 	if peak >= GAIN_MIN and peak_diff > noise + DIFF_MARGIN:
 		return _r(out, "PASS", "")
 	if wide_peak >= GAIN_MIN:
 		return _r(out, "INVALID_ROI_MISMATCH", "hay fogonazo en el frame pero no dentro de la region medida (%.4f ancho vs %.4f region): coordenadas del instrumento" % [wide_peak, peak])
-	return _r(out, "FAIL_NO_GAIN", "efecto activo en %d frames dibujados pero sin aumento de luminosidad (maximo %.4f < %.2f)" % [active_n, peak, GAIN_MIN])
+	return _fail(out, missed, "FAIL_NO_GAIN", "efecto activo en %d frames dibujados pero sin aumento de luminosidad (maximo %.4f < %.2f)" % [active_n, peak, GAIN_MIN])
+
+
+## A failure is only reported when no drawn frame was missed; otherwise the capture is incomplete (inconclusive).
+static func _fail(out: Dictionary, missed: int, cls: String, cause: String) -> Dictionary:
+	if missed > 0:
+		return _r(out, "INVALID_CAPTURE_GAPS", "%d frames dibujados no fueron capturados: no se puede descartar que el efecto estuviera en uno de ellos (%s)" % [missed, cls])
+	return _r(out, cls, cause)
 
 
 static func _r(out: Dictionary, cls: String, cause: String) -> Dictionary:
@@ -126,3 +139,15 @@ static func to_host_px(px: Vector2, weapon_size: Vector2, host_size: Vector2) ->
 	if weapon_size.x <= 0.0 or weapon_size.y <= 0.0:
 		return px
 	return px * (host_size / weapon_size)
+
+
+## V09 overall verdict from its findings. Real failures always win (an invalid flash capture cannot hide a failed shot, a
+## missing impact or a dry-fire change); with no failure, an invalid capture is INCONCLUSIVE, never PASS.
+static func combine_verdict(n_failures: int, n_invalid: int, n_warnings: int) -> String:
+	if n_failures > 0:
+		return "FAIL"
+	if n_invalid > 0:
+		return "SKIP"
+	if n_warnings > 0:
+		return "WARN"
+	return "PASS"

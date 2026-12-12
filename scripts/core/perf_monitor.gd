@@ -64,10 +64,9 @@ func _process(delta: float) -> void:
 		return
 	if interval_us <= 0:
 		return
-	var frame_ms := float(interval_us) / 1000.0
-	stats.add_frame(frame_ms)
+	stats.add_interval_us(interval_us)  # the original integer measurement, no float in between
 	var phase := _classify_phase()
-	(phase_stats[phase] as PerfStats).add_frame(frame_ms)
+	(phase_stats[phase] as PerfStats).add_interval_us(interval_us)
 	_since_report += delta
 	if _since_report >= REPORT_INTERVAL_SEC:
 		_since_report = 0.0

@@ -167,6 +167,39 @@ func _t_perf_stats() -> void:
 	st.clear()
 	_expect(st.sample_count() == 0 and st.segment_us().is_empty() and st.percentile_ms(95.0) == 0.0, "clear resets everything")
 	_t_perf_ring()
+	_t_perf_exact_us()
+
+
+## The original integer microseconds survive storage, wrap-around and percentile untouched (a Float32 path would corrupt them).
+func _t_perf_exact_us() -> void:
+	var Stats = load("res://scripts/diagnostics/perf_stats.gd")
+	var st = Stats.new()
+	st.capacity = 8
+	# Values a Float32 (24-bit mantissa) cannot hold as microseconds: > 16 777 216, and odd ones above it.
+	var src: Array[int] = [33333335, 16777217, 16667, 16666, 20000001, 123456789, 16777219, 50000003, 16667, 33333, 33334]
+	for v in src:
+		st.add_interval_us(v)
+	var kept: Array = src.slice(src.size() - 8)
+	var got: PackedInt64Array = st.segment_us()
+	var same := got.size() == kept.size()
+	for i in got.size():
+		same = same and got[i] == kept[i]
+	_expect(same, "segment_us returns the original integers exactly after wrap-around: %s" % str(got))
+	var total := 0
+	for v in kept:
+		total += v
+	_expect(st._window_sum_us == total, "the window sum is the exact integer sum (%d)" % total)
+	var sorted := kept.duplicate()
+	sorted.sort()
+	_expect(st.percentile_us(100.0) == sorted[-1] and st.percentile_us(50.0) == sorted[3], "percentiles are exact integer µs (max %d)" % sorted[-1])
+	_expect(st.percentile_us(95.0) == sorted[7], "nearest-rank P95 of 8 samples is the 8th")
+	var legacy = Stats.new()
+	legacy.add_frame(16.667)
+	legacy.add_frame(33.333)
+	_expect(legacy.segment_us() == PackedInt64Array([16667, 33333]), "the millisecond convenience API rounds once to the nearest µs")
+	var neg = Stats.new()
+	neg.add_interval_us(-1)
+	_expect(neg.sample_count() == 0, "a negative interval is rejected")
 
 
 ## Ring buffer vs brute-force model at every size around the wrap point; segments, spikes, capacity change.

@@ -27,6 +27,8 @@ func run() -> void:
 	_t_verdict_mapping()
 	_t_coordinates()
 	_t_csv()
+	_t_capture_gaps()
+	_t_invalid_never_pass()
 
 
 ## Drives the real effect: `fire_phase_before_process` = the shot happens before that frame's _process (input/physics
@@ -188,3 +190,74 @@ func _t_csv() -> void:
 			rows += 1
 	_expect(header and rows == s.size() and csv.contains("# fps_cap: 30"), "timeline CSV keeps provenance and one row per original sample (%d)" % rows)
 	_expect(csv.contains("%d,post,%d,%d," % [0, s[0]["t_us"], s[0]["t_rel_us"]]), "timeline CSV keeps the original integer microsecond timestamps")
+
+
+## Property test over thousands of random captures: an invalid capture is never a PASS, and a PASS always satisfies every
+## validity precondition AND the unchanged luminance thresholds. Also: real failures outrank an invalid capture, and V09
+## has no retry (a second wet shot would let a FAIL be turned into a PASS).
+func _t_invalid_never_pass() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20260612
+	var bad_invalid_pass := 0
+	var bad_pass := 0
+	var counts := {}
+	for n in 4000:
+		var cnt := rng.randi_range(0, 14)
+		var t := 1000000 + rng.randi_range(0, 20000)
+		var samples: Array = []
+		for i in cnt:
+			t += rng.randi_range(4000, 120000)
+			var active := rng.randf() < 0.3
+			var gain := rng.randf_range(-0.01, 0.08) if active or rng.randf() < 0.2 else rng.randf_range(-0.003, 0.003)
+			samples.append({"t_us": t, "draw_id": i, "active": active, "gain": gain, "diff": rng.randf_range(0.0, 0.4), "wide_gain": rng.randf_range(-0.01, 0.06)})
+		var ctx := {"fire_t_us": 1000000, "activated": rng.randf() < 0.85, "effect_duration_us": 60000, "baseline_noise": rng.randf_range(0.0, 0.02),
+			"roi_inside": rng.randf() < 0.9, "ref_draws": rng.randi_range(0, 3)}
+		var r := Flash.evaluate(samples, ctx)
+		var cls := String(r["class"])
+		counts[cls] = int(counts.get(cls, 0)) + 1
+		if Flash.is_invalid(cls) and Flash.verdict_for(cls) == "PASS":
+			bad_invalid_pass += 1
+		if cls == "PASS":
+			var ok: bool = samples.size() >= Flash.MIN_SAMPLES and bool(ctx["roi_inside"]) and float(ctx["baseline_noise"]) <= Flash.MAX_BASELINE_NOISE \
+				and int(ctx["ref_draws"]) >= 1 and bool(ctx["activated"])
+			var seen := false
+			for s in samples:
+				if bool(s["active"]) and float(s["gain"]) >= Flash.GAIN_MIN and float(s["diff"]) > float(ctx["baseline_noise"]) + Flash.DIFF_MARGIN:
+					seen = true
+			if not (ok and seen):
+				bad_pass += 1
+	_expect(bad_invalid_pass == 0, "4000 random captures: an INVALID class never maps to PASS")
+	_expect(bad_pass == 0, "4000 random captures: every PASS meets all validity preconditions and the unchanged thresholds (%s)" % str(counts))
+	_expect(int(counts.get("PASS", 0)) > 50 and int(counts.get("FAIL_NO_GAIN", 0)) >= 5 and int(counts.get("FAIL_NOT_DRAWN", 0)) > 20 and counts.keys().any(func(k): return String(k).begins_with("INVALID")), "the random corpus exercises passes, real failures and invalid captures")
+	_expect(Flash.combine_verdict(1, 1, 0) == "FAIL" and Flash.combine_verdict(2, 0, 3) == "FAIL", "a real failure outranks an invalid flash capture")
+	_expect(Flash.combine_verdict(0, 1, 0) == "SKIP" and Flash.combine_verdict(0, 1, 2) == "SKIP", "an invalid capture without failures is inconclusive, never PASS or WARN")
+	_expect(Flash.combine_verdict(0, 0, 1) == "WARN" and Flash.combine_verdict(0, 0, 0) == "PASS", "only a fully valid, clean capture passes")
+	# No retries: the instrument fires exactly one wet shot and one dry shot in V09, and never loops back to re-fire.
+	var src := FileAccess.get_file_as_string("res://scripts/diagnostics/visual_audit.gd")
+	var a := src.find("func _v09_shot_feedback()")
+	var b := src.find("func _find_flash(")
+	var body := src.substr(a, b - a)
+	_expect(body.count("weapon.fire()") == 2 and body.count("while ") == 1, "V09 fires one wet and one dry shot and has a single bounded capture loop (no retry)")
+
+
+## Synchronisation of the capture: a skipped render frame makes a would-be FAIL inconclusive, never a FAIL; a PASS is
+## positive evidence and stays valid.
+func _t_capture_gaps() -> void:
+	for fps in [15, 30, 120]:
+		var frames := maxi(6, int(ceil(300000.0 / (1e6 / float(fps)))))
+		var clean := _simulate(fps, frames, false, 0.0)
+		_expect(int(Flash.evaluate(clean, _ctx())["missed_draws"]) == 0 and Flash.evaluate(clean, _ctx())["class"] == "FAIL_NO_GAIN", "%d FPS: gapless capture of an invisible effect is a real FAIL_NO_GAIN" % fps)
+		var gapped := clean.duplicate(true)
+		for i in range(2, gapped.size()):
+			gapped[i]["draw_id"] = int(gapped[i]["draw_id"]) + 1  # one render frame was never captured
+		var r := Flash.evaluate(gapped, _ctx())
+		_expect(r["class"] == "INVALID_CAPTURE_GAPS" and int(r["missed_draws"]) == 1 and Flash.verdict_for(r["class"]) == "SKIP", "%d FPS: a skipped render frame turns the FAIL into an inconclusive capture" % fps)
+		var good := _simulate(fps, frames, false, FLASH_GAIN)
+		for i in range(2, good.size()):
+			good[i]["draw_id"] = int(good[i]["draw_id"]) + 3
+		_expect(Flash.evaluate(good, _ctx())["class"] == "PASS", "%d FPS: a PASS observed in a captured frame stays a PASS despite later gaps" % fps)
+	var not_drawn := _simulate(15, 6, true, FLASH_GAIN)
+	_expect(Flash.evaluate(not_drawn, _ctx())["class"] == "FAIL_NOT_DRAWN", "control: gapless 15 FPS effect never drawn")
+	for i in range(1, not_drawn.size()):
+		not_drawn[i]["draw_id"] = int(not_drawn[i]["draw_id"]) + 2
+	_expect(Flash.evaluate(not_drawn, _ctx())["class"] == "INVALID_CAPTURE_GAPS", "the same capture with missed frames cannot assert the effect was never drawn")

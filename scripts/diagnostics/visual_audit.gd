@@ -1108,7 +1108,6 @@ func _v09_shot_feedback() -> void:
 		var r := await _grab(1 if i > 0 else 3)
 		if r != null:
 			refs.append(r)
-	var samples: Array = []
 	var ctx := {"fire_t_us": 0, "activated": false, "effect_duration_us": int(round((flash.duration if flash != null else 0.06) * 1e6)),
 		"baseline_noise": 0.0, "roi_inside": Rect2i(Vector2i.ZERO, _size).has_point(Vector2i(muzzle_px)), "ref_draws": refs.size()}
 	var a1: Image = refs[0] if not refs.is_empty() else null
@@ -1118,7 +1117,8 @@ func _v09_shot_feedback() -> void:
 	if a1 != null:
 		for r in refs:
 			base_luma += ImageProbe.luma(ImageProbe.mean_color(r, flash_rect, 2)) / refs.size()
-			base_wide += ImageProbe.luma(ImageProbe.mean_color(r, wide_rect, 2)) / refs.size()
+			var wc := wide_rect.intersection(Rect2i(Vector2i.ZERO, _size))
+			base_wide += ImageProbe.luma(ImageProbe.mean_color(r.get_region(wc), Rect2i(Vector2i.ZERO, wc.size), 2)) / refs.size()
 		for i in range(1, refs.size()):
 			baseline = maxf(baseline, ImageProbe.diff_fraction(refs[0], refs[i], 0.02, 2))
 		ctx["baseline_noise"] = baseline
@@ -1130,39 +1130,58 @@ func _v09_shot_feedback() -> void:
 	ctx["activated"] = flash != null and flash.is_playing()
 	var ammo_after := weapon.magazine_ammo
 	# --- sequence: one sample per DRAWN frame, covering the effect and what follows it (no retries, no resampling) ---
-	var best_img: Image = null
-	var first_img: Image = null
-	var best_gain := -1.0
+	# Capture is kept cheap (timestamps + state + a crop): the pixel analysis runs AFTER the sequence, so the instrument
+	# does not slow the very frames it observes.
+	var bounds := Rect2i(Vector2i.ZERO, _size)
+	var wide_c := wide_rect.intersection(bounds)
+	var captured: Array = []
 	var calm := 0
-	var impact_diff := 0.0
-	var tracer_diff := 0.0
-	var whole := 0.0
-	while samples.size() < SEQ_MAX_FRAMES and a1 != null and not _aborting():
+	while captured.size() < SEQ_MAX_FRAMES and a1 != null and not _aborting():
 		var cap := await _capture_frame(flash)
 		if not bool(cap["drawn"]) or cap["img"] == null:
 			break
 		var img: Image = cap["img"]
-		var gain := ImageProbe.luma(ImageProbe.mean_color(img, flash_rect, 2)) - base_luma
+		cap["wide"] = img.get_region(wide_c) if wide_c.size.x > 0 and wide_c.size.y > 0 else null
+		cap["full"] = img if captured.size() < SEQ_DETAIL_FRAMES or bool(cap["active"]) else null  # full frames only where needed
+		cap["img"] = null
+		captured.append(cap)
+		calm = 0 if bool(cap["active"]) else calm + 1
+		if calm >= SEQ_CALM_FRAMES and int(cap["t_us"]) - t_fire >= int(ctx["effect_duration_us"]) * 2:
+			break
+	# --- analysis (no timing pressure from here on) ---
+	var samples: Array = []
+	var best_img: Image = null
+	var first_img: Image = null
+	var best_gain := -1.0
+	var impact_diff := 0.0
+	var tracer_diff := 0.0
+	var whole := 0.0
+	var ref_wide: Image = a1.get_region(wide_c) if a1 != null and wide_c.size.x > 0 and wide_c.size.y > 0 else null
+	var flash_local := Rect2i(flash_rect.position - wide_c.position, flash_rect.size)
+	for i in captured.size():
+		var cap: Dictionary = captured[i]
+		var crop: Image = cap["wide"]
+		if crop == null or ref_wide == null:
+			continue
+		var gain := ImageProbe.luma(ImageProbe.mean_color(crop, flash_local, 2)) - base_luma
 		var m := {"phase": "post", "t_us": int(cap["t_us"]), "t_rel_us": int(cap["t_us"]) - t_fire, "engine_frame": int(cap["engine_frame"]), "draw_id": int(cap["draw_id"]),
 			"active": bool(cap["active"]), "light": float(cap["light"]), "luma": base_luma + gain, "gain": gain,
-			"diff": ImageProbe.diff_fraction_in(a1, img, flash_rect, 0.05),
-			"wide_gain": ImageProbe.luma(ImageProbe.mean_color(img, wide_rect, 2)) - base_wide,
+			"diff": ImageProbe.diff_fraction_in(ref_wide, crop, flash_local, 0.05),
+			"wide_gain": ImageProbe.luma(ImageProbe.mean_color(crop, Rect2i(Vector2i.ZERO, crop.get_size()), 2)) - base_wide,
 			"impact_diff": 0.0, "tracer_diff": 0.0}
-		if samples.size() < SEQ_DETAIL_FRAMES:  # the large regions are measured only where impact/tracer can live (cost bound)
-			m["impact_diff"] = ImageProbe.diff_fraction_in(a1, img, impact_rect, 0.05)
-			m["tracer_diff"] = ImageProbe.diff_fraction_in(a1, img, tracer_rect, 0.05)
+		var full: Image = cap["full"]
+		if i < SEQ_DETAIL_FRAMES and full != null:  # the large regions are measured only where impact/tracer can live (cost bound)
+			m["impact_diff"] = ImageProbe.diff_fraction_in(a1, full, impact_rect, 0.05)
+			m["tracer_diff"] = ImageProbe.diff_fraction_in(a1, full, tracer_rect, 0.05)
 			impact_diff = maxf(impact_diff, float(m["impact_diff"]))
 			tracer_diff = maxf(tracer_diff, float(m["tracer_diff"]))
-			whole = maxf(whole, ImageProbe.diff_fraction(a1, img, 0.02, 4))
+			whole = maxf(whole, ImageProbe.diff_fraction(a1, full, 0.02, 4))
 		samples.append(m)
-		if first_img == null:
-			first_img = img
-		if gain > best_gain:
+		if first_img == null and full != null:
+			first_img = full
+		if gain > best_gain and full != null:
 			best_gain = gain
-			best_img = img
-		calm = 0 if bool(cap["active"]) else calm + 1
-		if calm >= SEQ_CALM_FRAMES and int(m["t_rel_us"]) >= int(ctx["effect_duration_us"]) * 2:
-			break
+			best_img = full
 	var judged: Dictionary = Flash.evaluate(samples, ctx)
 	var prov := {"fps_cap": Engine.max_fps, "viewport_px": str(_size), "weapon_viewport_px": str(_weapon_viewport_size(p)), "muzzle_px": str(muzzle_px),
 		"flash_roi": str(flash_rect), "wide_roi": str(wide_rect), "impact_roi": str(impact_rect), "tracer_roi": str(tracer_rect),
@@ -1185,7 +1204,7 @@ func _v09_shot_feedback() -> void:
 		"baseline_noise_changed_pixel_fraction": baseline,
 		"muzzle_screen_px": str(muzzle_px), "weapon_viewport_px": str(_weapon_viewport_size(p)),
 		"flash_class": judged["class"], "flash_cause": judged["cause"], "flash_frame_rate_dependent": judged["frame_rate_dependent"],
-		"flash_samples": judged["samples"], "flash_active_samples": judged["active_samples"], "flash_peak_gain": judged["peak_gain"],
+		"flash_samples": judged["samples"], "flash_missed_draws": judged.get("missed_draws", 0), "flash_active_samples": judged["active_samples"], "flash_peak_gain": judged["peak_gain"],
 		"flash_peak_gain_t_rel_us": judged["peak_gain_t_rel_us"], "frame_interval_median_us": judged["median_interval_us"], "capture_window_us": judged["window_us"],
 		"flash_region_luma_gain": judged["peak_gain"], "flash_region_changed_fraction": judged.get("peak_diff", 0.0),
 		"impact_region_changed_fraction": impact_diff, "tracer_region_changed_fraction": tracer_diff,
@@ -1211,19 +1230,18 @@ func _v09_shot_feedback() -> void:
 		failures.append("disparo seco sin evento")
 	if dry_diff > baseline + 0.0005:
 		failures.append("el disparo seco cambia la imagen")
-	var verdict := AuditReport.PASS
+	var verdict := Flash.combine_verdict(failures.size(), invalid.size(), warnings.size())
 	var suspect := "feedback"
 	var note := "Se dispara por la interfaz interna y se capturan TODOS los frames dibujados desde el disparo (marcas de tiempo monotonicas, estado del efecto al dibujar); el fogonazo se juzga sobre la secuencia, sin reintentos. Disparo seco: la imagen no debe cambiar."
-	if not failures.is_empty():
-		verdict = AuditReport.FAIL
-		note = "Fallos: %s. Municion %d -> %d, %d frames dibujados analizados (ruido base %.4f%%)." % [", ".join(failures), ammo_before, ammo_after, samples.size(), baseline * 100.0]
-	elif not invalid.is_empty():
-		verdict = AuditReport.SKIP
-		suspect = "instrument"
-		note = "INCONCLUSA: %s. No es un fallo del juego ni un PASS; no se reintenta." % "; ".join(invalid)
-	elif not warnings.is_empty():
-		verdict = AuditReport.WARN
-		note = "Avisos: %s." % ", ".join(warnings)
+	match verdict:
+		"FAIL":
+			note = "Fallos: %s. Municion %d -> %d, %d frames dibujados analizados (ruido base %.4f%%).%s" % [", ".join(failures), ammo_before, ammo_after, samples.size(), baseline * 100.0,
+				" Ademas, captura del fogonazo no concluyente: %s." % "; ".join(invalid) if not invalid.is_empty() else ""]
+		"SKIP":
+			suspect = "instrument"
+			note = "INCONCLUSA: %s. No es un fallo del juego ni un PASS; no se reintenta." % "; ".join(invalid)
+		"WARN":
+			note = "Avisos: %s." % ", ".join(warnings)
 	report.add_result("V09", "Feedback visual del disparo", suspect, verdict, details, note)
 
 

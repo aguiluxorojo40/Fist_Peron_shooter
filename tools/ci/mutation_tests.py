@@ -53,6 +53,15 @@ MUTATIONS = [
     ("flash_baseline_check_removed", "scripts/diagnostics/core/flash_timeline.gd", "	if noise > MAX_BASELINE_NOISE:", "	if false:", "flash"),
     ("flash_roi_outside_check_removed", "scripts/diagnostics/core/flash_timeline.gd", "	if not bool(ctx.get(\"roi_inside\", true)):", "	if false:", "flash"),
     ("overlay_card_not_refreshed", "scripts/ui/pause_overlay.gd", "func _on_export_signal(_sha: String, _info: Dictionary) -> void:\n	refresh_export_card()\n\n\nfunc _on_export_changed() -> void:\n	refresh_export_card()", "func _on_export_signal(_sha: String, _info: Dictionary) -> void:\n	pass\n\n\nfunc _on_export_changed() -> void:\n	pass", "nav"),
+    ("perfstats_float32_storage", "scripts/diagnostics/perf_stats.gd", "	_ring[_head] = us\n", "	_ring[_head] = int(PackedFloat32Array([us])[0])\n", "godot"),
+    ("perfstats_sum_float32", "scripts/diagnostics/perf_stats.gd", "	_window_sum_us += us\n", "	_window_sum_us += int(PackedFloat32Array([us])[0])\n", "godot"),
+    ("perfstats_percentile_rank_off", "scripts/diagnostics/perf_stats.gd", "	return _sorted[clampi(rank - 1, 0, _sorted.size() - 1)]", "	return _sorted[clampi(rank, 0, _sorted.size() - 1)]", "godot"),
+    ("flash_invalid_hides_failures", "scripts/diagnostics/core/flash_timeline.gd", "	if n_failures > 0:\n		return \"FAIL\"\n	if n_invalid > 0:\n		return \"SKIP\"", "	if n_invalid > 0:\n		return \"SKIP\"\n	if n_failures > 0:\n		return \"FAIL\"", "flash"),
+    ("flash_invalid_combines_to_pass", "scripts/diagnostics/core/flash_timeline.gd", "	if n_invalid > 0:\n		return \"SKIP\"\n	if n_warnings > 0:", "	if n_warnings > 0:", "flash"),
+    ("flash_pass_ignores_thresholds", "scripts/diagnostics/core/flash_timeline.gd", "	if peak >= GAIN_MIN and peak_diff > noise + DIFF_MARGIN:", "	if peak >= GAIN_MIN:", "flash"),
+    ("flash_samples_check_removed", "scripts/diagnostics/core/flash_timeline.gd", "	if samples.size() < MIN_SAMPLES:", "	if false:", "flash"),
+    ("flash_gaps_ignored", "scripts/diagnostics/core/flash_timeline.gd", "	if missed > 0:\n		return _r(out, \"INVALID_CAPTURE_GAPS\"", "	if false:\n		return _r(out, \"INVALID_CAPTURE_GAPS\"", "flash"),
+    ("flash_gap_count_wrong", "scripts/diagnostics/core/flash_timeline.gd", "- int(samples[i - 1][\"draw_id\"]) - 1, 0)", "- int(samples[i - 1][\"draw_id\"]), 0)", "flash"),
     ("ring_sum_not_adjusted_on_overwrite", "scripts/diagnostics/perf_stats.gd", "		_window_sum_ms -= old\n", "", "godot"),
     ("ring_spikes_not_adjusted_on_overwrite", "scripts/diagnostics/perf_stats.gd", "		if old > spike_threshold_ms:\n			_spikes -= 1\n", "", "godot"),
     ("ring_head_not_wrapped", "scripts/diagnostics/perf_stats.gd", "	_head = (_head + 1) % capacity", "	_head = (_head + 1) % (capacity + 1)", "godot"),
@@ -80,7 +89,7 @@ MUTATIONS = [
 def run(suite):
     env = dict(os.environ, TEST_ONLY=suite)
     p = subprocess.run([os.environ.get("GODOT_BIN", "godot"), "--headless", "--path", ".", "res://tests/test_runner.tscn"],
-                       capture_output=True, text=True, env=env, timeout=150)
+                       capture_output=True, text=True, env=env, timeout=400)
     out = p.stdout + p.stderr
     m = re.search(r"^Tests: (\d+) assertions, (\d+) failures", out, re.M)
     return out, (int(m.group(2)) if m else None)
