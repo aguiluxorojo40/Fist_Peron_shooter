@@ -30,7 +30,7 @@ const ACTIONS := {
 	Nav.Screen.AUDIT: ["full_diag", "audit", "copy_report", "share_last"],
 	Nav.Screen.HISTORY: ["export_all", "retry", "export_sel", "verify", "share_sel", "details", "location"],
 	Nav.Screen.SYSTEM_STATUS: ["selftest", "verify"],
-	Nav.Screen.ADVANCED: ["import_dir", "import_saf", "bundle", "log_snap", "ab_make", "ab_release"],
+	Nav.Screen.ADVANCED: ["import_dir", "import_saf", "bundle", "log_snap"],
 	Nav.Screen.FILE_DETAILS: ["export_sel", "share_sel", "copy_report"],
 }
 const LABELS := {
@@ -39,7 +39,6 @@ const LABELS := {
 	"verify": "Verificar archivos existentes", "share_sel": "Compartir seleccionado", "details": "Detalles", "location": "Abrir carpeta",
 	"selftest": "Autoprueba de almacenamiento", "cancel": "Cancelar tarea", "import_dir": "Importar carpeta Download/FPS",
 	"import_saf": "Importar archivos (selector)", "bundle": "Crear paquete de diagnóstico", "log_snap": "Exportar log actual",
-	"ab_make": "Crear auditoría A→B (prueba interna)", "ab_release": "Liberar pausa A→B",
 }
 const STATE_TEXT := {
 	"IDLE": "Sin tareas", "QUEUED": "En cola", "SCANNING": "Buscando archivos", "GENERATING": "Generando",
@@ -50,8 +49,6 @@ const STATE_TEXT := {
 var service: DiagnosticExportService
 ## Navigation controller. Null = use the "Navigator" autoload, or a private one when none exists (isolated tests).
 var navigator: Node
-## Internal development tools (A→B). Off in release builds unless the marker file exists.
-var dev_mode := false
 var audit_running := false
 
 var _own_nav := false
@@ -73,10 +70,6 @@ var _refresh_queued := false
 var _selected_sha := ""
 
 
-static func is_dev_mode() -> bool:
-	return OS.has_feature("internal_dev") or FileAccess.file_exists("user://internal_dev_mode")
-
-
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	if service == null:
@@ -88,7 +81,6 @@ func _ready() -> void:
 		_own_nav = true
 		add_child(navigator)
 		navigator.on_pause_changed(true)  # standalone: behave as if opened from the pause menu
-	dev_mode = dev_mode or is_dev_mode()
 	_build()
 	navigator.screen_changed.connect(_on_screen_changed)
 	service.changed.connect(_queue_refresh)
@@ -237,8 +229,6 @@ func _action_rows(box: VBoxContainer, ids: Array, per_row := 2) -> void:
 	var row: HBoxContainer = null
 	var n := 0
 	for id in ids:
-		if (id == "ab_make" or id == "ab_release") and not dev_mode:
-			continue  # internal A→B tools do not exist in the player's UI
 		if n % per_row == 0:
 			row = HBoxContainer.new()
 			row.add_theme_constant_override("separation", 10)
@@ -438,12 +428,6 @@ func action_state(id: String) -> Dictionary:
 				return {"enabled": false, "reason": wait_reason}
 			if not FileAccess.file_exists("user://logs/runtime.log"):
 				return {"enabled": false, "reason": "Todavía no existe ningún log que exportar."}
-		"ab_make":
-			if busy:
-				return {"enabled": false, "reason": wait_reason}
-		"ab_release":
-			if not service.is_held():
-				return {"enabled": false, "reason": "La pausa A→B no está activa."}
 	return {"enabled": true, "reason": ""}
 
 
@@ -564,7 +548,6 @@ static func _op_text(op: String) -> String:
 		"selftest": return "Autoprueba"
 		"generate_bundle": return "Paquete de diagnóstico"
 		"generate_snapshot": return "Copia del log"
-		"generate_ab_test": return "Auditoría A→B"
 		"": return "Tarea"
 	return op
 
@@ -613,7 +596,7 @@ func _refresh_status() -> void:
 	var lines: Array[String] = [
 		"Almacenamiento: %s" % service.backend.backend_name(),
 		"Destino público: %s" % service.backend.location_hint(),
-		"Build: %s%s" % [s["build"], " · PAUSA A→B ACTIVA" if s["held"] else ""],
+		"Build: %s" % s["build"],
 		"Archivos: %d en total · %d exportados · %d pendientes · %d fallidos · %d importados" % [s["total"], s["exported"], s["pending"], s["failed"], s["imported"]],
 		"Última ejecución: recuperados %d, exportados %d, duplicados %d, fallidos %d" % [int(lr.get("recovered", 0)), int(lr.get("exported", 0)), int(lr.get("duplicates", 0)), int(lr.get("failed", 0))],
 	]
@@ -660,8 +643,6 @@ func _last_audit_summary() -> String:
 
 
 func _on_job_finished(summary: Dictionary) -> void:
-	if summary.has("generated"):
-		return  # the A->B message ("created, NOT exported") must stay visible
 	if String(summary.get("error", "")) != "":
 		_result.text = "Error: %s" % PauseOverlay.export_error_text(String(summary["error"]))
 	elif String(summary.get("type", "")) == "verify":
@@ -718,12 +699,6 @@ func _on_button(id: String) -> void:
 				_result.text = "No se pudo abrir la carpeta (%s). Está en %s: Archivos → Descargas → FPS." % [PauseOverlay.export_error_text(String(opened.get("error", ""))), service.backend.location_hint()]
 		"bundle": _report_enqueue(service.generate("bundle"), "Creando el paquete de diagnóstico y exportándolo…")
 		"log_snap": _report_enqueue(service.generate("snapshot"), "Copiando el log actual y exportándolo…")
-		"ab_make":
-			service.set_hold(true)
-			_report_enqueue(service.generate("ab_test"), "Auditoría de prueba A→B creada (privada, NO exportada). Pausa activa SOLO para este build: instala el build B encima sin desinstalar.")
-		"ab_release":
-			service.set_hold(false)
-			_report_enqueue(service.request_scan(), "Pausa A→B liberada: se exportará el archivo de prueba.")
 	_update_actions()
 
 

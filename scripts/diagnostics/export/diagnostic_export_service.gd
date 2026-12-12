@@ -79,9 +79,7 @@ func setup(p_backend: ExportBackend, journal_path: String, p_build_id: String) -
 	var builds: Array = journal.data["builds"]
 	if builds.is_empty() or String((builds[builds.size() - 1] as Dictionary)["build"]) != build_id:
 		builds.append({"build": build_id, "at": Time.get_datetime_string_from_system()})
-	var hold := String(journal.data.get("hold_build", ""))
-	if hold != "" and hold != build_id:
-		journal.data["hold_build"] = ""  # a different build ignores the pause and recovers everything
+	journal.data.erase("hold_build")  # legacy key of the removed A->B pause: a journal that still has it is simply cleaned
 	_persist()
 
 
@@ -142,7 +140,7 @@ func verify_existing() -> Dictionary:
 
 
 ## Generators run on the worker (never on the UI thread) and their output is registered and exported in the same task.
-## kind: "bundle" (DIAG ZIP), "snapshot" (runtime.log copy) or "ab_test" (synthetic A->B audit, internal dev mode only).
+## kind: "bundle" (DIAG ZIP), "snapshot" (runtime.log copy) .
 func generate(kind: String) -> Dictionary:
 	return _enqueue({"type": "generate", "gen": kind, "op": "generate_" + kind})
 
@@ -172,18 +170,6 @@ func is_busy() -> bool:
 	return _busy or not _queue.is_empty() or _thread != null
 
 
-func set_hold(enabled: bool) -> void:
-	_mutex.lock()
-	journal.data["hold_build"] = build_id if enabled else ""
-	_mutex.unlock()
-	_persist()
-	changed.emit()
-
-
-func is_held() -> bool:
-	return String(journal.data.get("hold_build", "")) == build_id
-
-
 func get_history() -> Array:
 	_mutex.lock()
 	var out: Array = []
@@ -200,7 +186,6 @@ func get_status() -> Dictionary:
 	_mutex.lock()
 	var s := journal.status_counts()
 	s["busy"] = is_busy()
-	s["held"] = is_held()
 	s["build"] = build_id
 	s["last_run"] = journal.data.get("last_run", {}).duplicate()
 	s["builds"] = (journal.data["builds"] as Array).duplicate()
@@ -569,12 +554,9 @@ func run_job(job: Dictionary) -> Dictionary:
 
 
 func _run_job(job: Dictionary) -> Dictionary:
-	var summary := {"type": job["type"], "recovered": 0, "exported": 0, "duplicates": 0, "failed": 0, "adopted": 0, "imported": 0, "held": false, "error": ""}
+	var summary := {"type": job["type"], "recovered": 0, "exported": 0, "duplicates": 0, "failed": 0, "adopted": 0, "imported": 0, "error": ""}
 	if backend == null or not backend.is_available():
 		summary["error"] = "unavailable"
-		return summary
-	if job["type"] == "scan" and bool(job.get("auto", false)) and is_held():
-		summary["held"] = true
 		return summary
 	if String(job["type"]) == "selftest":
 		return _run_selftest_job(summary)
@@ -605,9 +587,6 @@ func _run_job(job: Dictionary) -> Dictionary:
 			if made == "":
 				summary["error"] = "generate_failed"
 				return summary
-			if String(job["gen"]) == "ab_test":
-				summary["generated"] = made  # internal A->B test file: stays private; exporting it is a separate, explicit step
-				return summary
 			var gc := _candidate_from_path(made, "private")
 			if gc.is_empty():
 				summary["error"] = "generate_failed"
@@ -634,8 +613,6 @@ func _generate(kind: String) -> String:
 			return out if DiagnosticTools.create_diag_bundle(out, journal.path) == OK else ""
 		"snapshot":
 			return DiagnosticTools.snapshot_log(work_dir.path_join("snapshots"))
-		"ab_test":
-			return DiagnosticTools.create_ab_test_audit(scan_dirs[0] if not scan_dirs.is_empty() else "user://visual_audit", build_id)
 	return ""
 
 

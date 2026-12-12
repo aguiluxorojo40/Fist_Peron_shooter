@@ -3,11 +3,13 @@ extends Node
 ## concurrency, persistence failures, stale verification, provenance and seeded random sequences with invariants.
 ## Every test uses the real worker thread unless it says "sync".
 
+const SyntheticAudit = preload("res://tests/fixtures/synthetic_audit.gd")
 const FakeGameState = preload("res://tests/fixtures/fake_game_state.gd")
 const ROOT := "user://ci_stab"
 const Profiler = preload("res://scripts/diagnostics/core/performance_profiler.gd")
 const Orch = preload("res://scripts/diagnostics/core/diagnostic_orchestrator.gd")
 const DResult = preload("res://scripts/diagnostics/core/diagnostic_result.gd")
+const Rend = preload("res://scripts/diagnostics/core/report_renderer.gd")
 
 var assertions := 0
 var failures := 0
@@ -140,6 +142,7 @@ func run() -> void:
 	_t_profiler()
 	_t_result_schema()
 	await _t_orchestrator()
+	await _t_evidence()
 	await _t_endurance()
 	await _t_random_sequences()
 	_wipe(ProjectSettings.globalize_path(ROOT))
@@ -349,8 +352,8 @@ func _t_origin_ambiguity() -> void:
 
 func _t_provenance() -> void:
 	var c := _case()
-	var syn := DiagnosticTools.create_ab_test_audit(String(c["va"]), "buildA")
-	_expect(syn != "", "A->B file generated")
+	var syn := SyntheticAudit.make(String(c["va"]), "buildA")
+	_expect(syn != "", "synthetic fixture generated")
 	var real_meta := {"meta": {"version_name": "0.1.0+x", "commit_sha": "abc", "model": "CPH2669", "adapter": "Adreno", "rendering_driver": "gl_compatibility", "timestamp": "2026-12-09T12:00:00"},
 		"summary": {"overall": "WARN", "tests": 2}, "results": [{"id": "V00"}, {"id": "V01"}]}
 	var full := String(c["va"]).path_join("visual_audit_2026-12-09_12-00-00.zip")
@@ -528,7 +531,7 @@ func _t_generators() -> void:
 	var c := _case()
 	var seen := {}
 	for i in 12:
-		var p := DiagnosticTools.create_ab_test_audit(String(c["va"]), "bA")
+		var p := SyntheticAudit.make(String(c["va"]), "bA")
 		_expect(p != "" and not seen.has(p), "A->B generation is collision-free within the same second (%d)" % i)
 		seen[p] = true
 	_expect(DirAccess.get_files_at(String(c["va"])).size() == 12, "12 distinct files on disk, none overwritten")
@@ -743,6 +746,115 @@ func _good_deps(dir: String) -> Dictionary:
 		"engine": func(): return {"errors": 3, "warnings": 1, "recent": ["old"]},  # cumulative and unchanged: nothing new during the run
 		"export": func(p): return {"ok": FileAccess.file_exists(p), "state": "exported", "details": p.get_file()},
 	}
+
+
+func _zip_files(path: String) -> Dictionary:
+	var out := {}
+	var z := ZIPReader.new()
+	if z.open(path) != OK:
+		return out
+	for n in z.get_files():
+		out[n] = z.read_file(n)
+	z.close()
+	return out
+
+
+## CSV of the original measurements, offline HTML, SHA-256 manifest: produced by a real run and verified independently.
+func _t_evidence() -> void:
+	_expect(Rend.sha256_bytes("abc".to_utf8_buffer()) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 known vector")
+	var dir := ProjectSettings.globalize_path(ROOT).path_join("evidence")
+	_wipe(dir)
+	# Non-uniform series: the CSV must carry every original interval, not a summary.
+	var dts := PackedInt64Array()
+	for i in 7200:
+		dts.append(16000 + (i * 37) % 1500)
+	var o = Orch.new()
+	o.out_dir = dir
+	var d := _good_deps(dir)
+	d["perf"] = func(): return {"dts": dts, "events": [], "source": "before_interruption", "quality": "2",
+		"info": {"last_break": "APP_BACKGROUND", "last_break_age_s": 4.5, "stashed_age_s": 12.0}}
+	d["steps_cause"] = true
+	o.deps = d
+	var r: Dictionary = await o.run_all()
+	var zip_path := String(r["zip_path"])
+	_expect(zip_path != "" and FileAccess.file_exists(zip_path), "evidence: ZIP written")
+	var files := _zip_files(zip_path)
+	for need in ["REPORT.md", "REPORT.html", "steps.csv", "steps.json", "perf_intervals.csv", "SHA256SUMS", "device.json"]:
+		_expect(files.has(need), "evidence: ZIP contains " + need)
+	_expect(String(r["results"][6]["verdict"]) == "PASS" and String(r["results"][6]["measured"]).contains("SHA-256"), "evidence: REPORT step records the manifest self-check")
+	var perf_step: Dictionary = r["results"][2]
+	var has_lim := false
+	for l in perf_step["limitations"]:
+		has_lim = has_lim or String(l).contains("anteriores a la interrupción")
+	_expect(has_lim, "evidence: a before-interruption series is declared as a limitation of the PERF step")
+	var parsed: Dictionary = Rend.parse_intervals_csv(files["perf_intervals.csv"].get_string_from_utf8())
+	_expect(bool(parsed["ok"]) and parsed["intervals"] == dts, "evidence: CSV round-trips all %d original intervals exactly" % dts.size())
+	var prov: Dictionary = parsed["prov"]
+	_expect(prov.get("source") == "before_interruption" and prov.get("last_interruption") == "APP_BACKGROUND" and prov.get("quality_profile") == "2"
+			and prov.has("build") and prov.has("device") and prov.has("engine") and prov.has("renderer") and prov.has("run_utc") and prov.has("spec"), "evidence: CSV carries provenance")
+	var sums: String = files["SHA256SUMS"].get_string_from_utf8()
+	var listed := 0
+	for line in sums.split("\n"):
+		if line == "":
+			continue
+		listed += 1
+		var nm := line.substr(66)
+		_expect(files.has(nm) and Rend.sha256_bytes(files[nm]) == line.substr(0, 64) and line.substr(64, 2) == "  ", "evidence: manifest line verifies (%s)" % nm)
+	var real_files := 0
+	for n in files:
+		if not String(n).ends_with("/"):
+			real_files += 1
+	_expect(listed == real_files - 1 and not sums.contains("SHA256SUMS"), "evidence: manifest lists every file but itself (%d of %d)" % [listed, real_files])
+	var html: String = files["REPORT.html"].get_string_from_utf8()
+	_expect(html.begins_with("<!doctype html>") and not html.contains("http") and not html.contains("<script") and not html.contains("src=") and html.contains("Veredicto"), "evidence: HTML is self-contained (no scripts / external references)")
+	_expect(html.contains(Rend.sha256_bytes(files["perf_intervals.csv"])), "evidence: HTML lists the CSV hash")
+	_expect(bool(Rend.verify_manifest(zip_path)["ok"]), "evidence: verify_manifest accepts the untouched ZIP")
+	# HTML escaping of hostile text.
+	var hostile := Rend.html_report("PASS", [DResult.make("X", "t", DResult.FAIL, {"cause": "<script>alert(1)</script> & \"q\"", "limitations": ["<b>x</b>"]})], {}, {}, {})
+	_expect(not hostile.contains("<script>") and not hostile.contains("<b>x") and hostile.contains("&lt;script&gt;") and hostile.contains("&amp;"), "evidence: HTML escapes untrusted text")
+	var csv_h: String = Rend.steps_csv([DResult.make("X", "t", DResult.FAIL, {"cause": "a,\"b\"\nc"})])
+	_expect(csv_h.split("\n").size() == 3 and csv_h.contains("\"a,\"\"b\"\" c\""), "evidence: steps.csv quotes commas/quotes/newlines")
+	# Tamper detection.
+	var bad := files.duplicate()
+	bad["perf_intervals.csv"] = (files["perf_intervals.csv"].get_string_from_utf8().replace("16000,", "16001,")).to_utf8_buffer()
+	var tp := dir.path_join("tampered.zip")
+	DiagnosticTools.write_zip_atomic(tp, bad)
+	var v: Dictionary = Rend.verify_manifest(tp)
+	_expect(not bool(v["ok"]) and Array(v["bad"]).has("perf_intervals.csv"), "evidence: a modified file is detected")
+	var extra := files.duplicate()
+	extra["extra.txt"] = "x".to_utf8_buffer()
+	DiagnosticTools.write_zip_atomic(tp, extra)
+	v = Rend.verify_manifest(tp)
+	_expect(not bool(v["ok"]) and Array(v["unlisted"]).has("extra.txt"), "evidence: a file added outside the manifest is detected")
+	var missing := files.duplicate()
+	missing.erase("steps.json")
+	DiagnosticTools.write_zip_atomic(tp, missing)
+	v = Rend.verify_manifest(tp)
+	_expect(not bool(v["ok"]) and Array(v["bad"]).has("steps.json (missing)"), "evidence: a removed file is detected")
+	var nom := files.duplicate()
+	nom.erase("SHA256SUMS")
+	DiagnosticTools.write_zip_atomic(tp, nom)
+	_expect(not bool(Rend.verify_manifest(tp)["ok"]) and Rend.verify_manifest(tp)["error"] == "manifest_missing", "evidence: missing manifest is not OK")
+	_expect(not bool(Rend.verify_manifest(dir.path_join("nope.zip"))["ok"]), "evidence: unreadable ZIP is not OK")
+	# A ZIP that does not verify after writing makes REPORT fail (never a silent PASS).
+	var o3 = Orch.new()
+	o3.out_dir = dir
+	var d3 := _good_deps(dir)
+	d3["after_zip_write"] = func(path: String):
+		var f := _zip_files(path)
+		f["steps.json"] = "{}".to_utf8_buffer()
+		DiagnosticTools.write_zip_atomic(path, f)
+	o3.deps = d3
+	var r3: Dictionary = await o3.run_all()
+	_expect(String(r3["results"][6]["verdict"]) == "ERROR" and String(r3["results"][6]["cause"]).contains("manifest_verification_failed") and r3["overall"] != "PASS", "evidence: a ZIP failing its own manifest turns REPORT into ERROR")
+	# No perf evidence -> no CSV (never an empty fabricated one).
+	var o2 = Orch.new()
+	o2.out_dir = dir
+	var d2 := _good_deps(dir)
+	d2.erase("perf")
+	o2.deps = d2
+	var r2: Dictionary = await o2.run_all()
+	_expect(not _zip_files(String(r2["zip_path"])).has("perf_intervals.csv") and bool(Rend.verify_manifest(String(r2["zip_path"]))["ok"]), "evidence: without a perf series there is no CSV and the manifest still verifies")
 
 
 func _t_orchestrator() -> void:

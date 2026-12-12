@@ -3,6 +3,7 @@ extends Node
 ## emulator build). Usage: godot --path . --rendering-driver opengl3 --resolution 1280x720 res://tools/screenshots/tour.tscn -- OUT_DIR
 ## It uses an isolated service/journal under user://tour and the real PauseOverlay/DiagnosticsPanel/Navigator.
 
+const SyntheticAudit = preload("res://tests/fixtures/synthetic_audit.gd")
 const Nav = preload("res://scripts/core/navigation_controller.gd")
 var out_dir := "user://tour_out"
 
@@ -34,7 +35,7 @@ func _seed(base: String) -> DiagnosticExportService:
 	for i in 3:
 		DiagnosticTools.write_zip_atomic(va.path_join("visual_audit_2026-12-09_0%d-19-01.zip" % (i + 1)), {"report.json": JSON.stringify(meta).to_utf8_buffer(),
 			"report.md": "x".to_utf8_buffer(), "measurements.csv": "x".to_utf8_buffer(), "screenshots/index.csv": "x".to_utf8_buffer()})
-	DiagnosticTools.create_ab_test_audit(va, "bb6fc6d")
+	SyntheticAudit.make(va, "bb6fc6d")
 	DiagnosticTools.write_zip_atomic(va.path_join("visual_audit_2026-12-09_09-00-00.zip"), {"report.json": JSON.stringify(meta).to_utf8_buffer()})  # valid ZIP, incomplete
 	var svc := DiagnosticExportService.new()
 	add_child(svc)

@@ -3,6 +3,7 @@ extends Node
 ## integrity, recovery, concurrency, gating). They do NOT validate the Android MediaStore backend: that needs a device
 ## (AndroidMediaStoreBackend.selftest, see docs/diagnostic-export.md).
 
+const SyntheticAudit = preload("res://tests/fixtures/synthetic_audit.gd")
 const FakeGameState = preload("res://tests/fixtures/fake_game_state.gd")
 const ROOT := "user://ci_export"
 
@@ -91,7 +92,7 @@ func run() -> void:
 	await _t_manual_import()
 	await _t_concurrency_and_threads()
 	await _t_gameplay_gating()
-	await _t_hold_ab()
+	await _t_update_over_install()
 	await _t_logs_and_tools()
 	await _t_panel()
 	await _t_phases_and_signals()
@@ -379,22 +380,23 @@ func _t_gameplay_gating() -> void:
 	gs.queue_free()
 
 
-func _t_hold_ab() -> void:
+func _t_update_over_install() -> void:
 	var c := _fresh_case()
 	var svcA := _service(c, "0.1.0+aaaaaaa.r10")
-	svcA.set_hold(true)
-	var p := _va(c, "2026-12-09_01-00-00", "controlled test audit from build A")
-	var s := svcA.run_job({"type": "scan", "auto": true})
-	_expect(s["held"] and s["exported"] == 0 and svcA.is_held(), "APK A keeps the controlled audit private while the A->B pause is active")
+	# A journal written by an older build that still had the A->B pause: the key is ignored and cleaned, never obeyed.
+	svcA.journal.data["hold_build"] = "0.1.0+aaaaaaa.r10"
+	svcA._persist()
 	svcA.queue_free()
-	var svcA2 := _service(c, "0.1.0+aaaaaaa.r10")  # A restarted: still held
-	s = svcA2.run_job({"type": "scan", "auto": true})
-	_expect(s["held"] and svcA2.is_held(), "the pause survives a restart of the same build")
+	var svcA2 := _service(c, "0.1.0+aaaaaaa.r10")
+	_expect(not svcA2.journal.data.has("hold_build") and not svcA2.has_method("set_hold") and not svcA2.has_method("is_held"), "the A->B pause no longer exists (legacy journal key is dropped)")
+	var p := _va(c, "2026-12-09_01-00-00", "private audit left by build A")
+	var s := svcA2.run_job({"type": "scan", "auto": true})
+	_expect(s["exported"] == 1 and not s.has("held"), "a scan exports at once: nothing can hold it back")
 	svcA2.queue_free()
+	var p2 := _va(c, "2026-12-09_02-00-00", "private audit created just before the update")
 	var svcB := _service(c, "0.1.0+bbbbbbb.r11")  # APK B installed over A, same app data
-	_expect(not svcB.is_held(), "a different build ignores the pause")
 	s = svcB.run_job({"type": "scan", "auto": true})
-	_expect(s["exported"] == 1 and _sha(_public(c, "FPS/visual_audit/VA001.zip")) == _sha(p), "APK B recovers the private audit created by A on first boot")
+	_expect(s["exported"] == 1 and _sha(_public(c, "FPS/visual_audit/VA002.zip")) == _sha(p2) and _sha(_public(c, "FPS/visual_audit/VA001.zip")) == _sha(p), "APK B recovers the private audit left by A on first boot, without duplicating the exported one")
 	var builds: Array = svcB.get_status()["builds"]
 	_expect(builds.size() == 2 and builds[0]["build"] == "0.1.0+aaaaaaa.r10" and builds[1]["build"] == "0.1.0+bbbbbbb.r11", "the journal shows both builds shared the same private data")
 	svcB.queue_free()
@@ -407,9 +409,9 @@ func _t_logs_and_tools() -> void:
 	var svc := _service(c)
 	var s := svc.run_job({"type": "scan", "auto": true})
 	_expect(s["exported"] == 1 and FileAccess.get_file_as_string(_public(c, "FPS/logs/LOG001.txt")) == "rotated log", "rotated logs export to LOG001.txt; the live runtime.log is skipped")
-	var ab := DiagnosticTools.create_ab_test_audit(String(c["va"]), "bX")
+	var ab: String = SyntheticAudit.make(String(c["va"]), "bX")
 	var z := ZIPReader.new()
-	_expect(ab != "" and z.open(ab) == OK and "report.json" in z.get_files(), "the controlled A->B audit is a valid ZIP labelled as a test")
+	_expect(ab != "" and z.open(ab) == OK and "report.json" in z.get_files(), "the synthetic fixture is a valid ZIP labelled as a test")
 	var rep = JSON.parse_string(z.read_file("report.json").get_string_from_utf8())
 	_expect(rep["controlled_test"] == true and rep["created_in_build"] == "bX", "its report says it is not a real audit")
 	z.close()
@@ -441,7 +443,8 @@ func _t_panel() -> void:
 	await get_tree().process_frame
 	for id in ["export_all", "retry", "export_sel", "verify", "share_sel", "details", "location", "back", "cancel"]:
 		_expect(panel.button(id) != null and panel.button(id).custom_minimum_size.y >= 64, "panel button %s exists and is touch-sized" % id)
-	_expect(panel.button("ab_make") == null and panel.button("ab_release") == null, "A->B tools do not exist outside the internal development mode")
+	_expect(panel.button("ab_make") == null and panel.button("ab_release") == null, "the A->B tools do not exist in the panel at all")
+	_expect(not ("dev_mode" in panel) and not panel.has_method("is_dev_mode"), "the panel has no internal development mode")
 	_expect(panel._list.item_count == 1 and "VA001.zip" in panel._list.get_item_text(0), "history lists the export")
 	panel._list.select(0)
 	panel._list.item_selected.emit(0)
@@ -474,31 +477,8 @@ func _t_panel() -> void:
 	panel.closed.connect(func(): closed[0] = true)
 	panel.button("back").pressed.emit()
 	_expect(closed[0] and nav.current == Scr.PAUSE and not panel.visible if false else closed[0], "backing out of home closes the panel")
-	# Internal development mode exposes the A->B tools.
-	var dev: DiagnosticsPanel = preload("res://scenes/ui/diagnostics_panel.tscn").instantiate()
-	dev.service = svc
-	dev.dev_mode = true
-	var nav2: Node = NavScript.new()
-	add_child(nav2)
-	nav2.on_pause_changed(true)
-	dev.navigator = nav2
-	add_child(dev)
-	await get_tree().process_frame
-	var Scr2 = Scr
-	dev.navigator.open(Scr2.DIAGNOSTICS_HOME)
-	dev.navigator.open(Scr2.ADVANCED)
-	_expect(dev.button("ab_make") != null and dev.button("ab_release") != null, "dev mode shows the A->B tools")
-	dev.button("ab_make").pressed.emit()
-	await svc.wait_idle()
-	_expect(svc.is_held() and dev.result_text().contains("NO exportada"), "creating the A->B audit activates the pause")
-	_expect(svc.get_status()["total"] == 1, "the A->B file is generated privately and NOT registered/exported while held")
-	dev.button("ab_release").pressed.emit()
-	await svc.wait_idle()
-	_expect(not svc.is_held() and svc.get_status()["total"] == 2 and svc.get_status()["exported"] == 2, "releasing the pause exports the A->B audit")
-	dev.queue_free()
 	panel.queue_free()
 	nav.queue_free()
-	nav2.queue_free()
 	svc.queue_free()
 
 

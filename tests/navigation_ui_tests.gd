@@ -3,6 +3,7 @@ extends Node
 ## root viewport), real layout geometry at several window sizes, the global AppLifecycle/Navigator autoloads and the
 ## real PauseOverlay + DiagnosticsPanel scenes. Nothing here calls `pressed.emit()` to navigate.
 
+const SyntheticAudit = preload("res://tests/fixtures/synthetic_audit.gd")
 const Nav = preload("res://scripts/core/navigation_controller.gd")
 const ROOT := "user://ci_nav"
 
@@ -579,7 +580,7 @@ func _t_last_report_ignores_synthetic() -> void:
 	var real := _va(c, "2026-12-09_01-00-00", "real")
 	var svc := _svc(c)
 	svc.run_job({"type": "scan", "auto": true})
-	DiagnosticTools.create_ab_test_audit(String(c["va"]), "x")
+	SyntheticAudit.make(String(c["va"]), "x")
 	svc.run_job({"type": "scan", "auto": true})
 	var o := await _overlay(svc)
 	var panel := await _pause_and_open_diag_from_paused_full(o)

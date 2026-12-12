@@ -14,6 +14,7 @@ const DResult = preload("res://scripts/diagnostics/core/diagnostic_result.gd")
 const Profiler = preload("res://scripts/diagnostics/core/performance_profiler.gd")
 const Mech = preload("res://scripts/diagnostics/core/gameplay_validator.gd")
 const Monitor = preload("res://scripts/diagnostics/core/runtime_monitor.gd")
+const Renderer = preload("res://scripts/diagnostics/core/report_renderer.gd")
 
 signal step_changed(index: int, id: String, state: String)
 
@@ -26,6 +27,8 @@ var results: Array = []
 var last_run: Dictionary = {}
 var _cancel := false
 var _engine_before := {}
+## Original perf measurement of this run (kept for the CSV/HTML evidence): {dts, prov, gates}.
+var _perf_evidence := {}
 
 
 ## Real collaborators (used by the in-game button and the CLI runner): one wiring, two entry points.
@@ -116,6 +119,7 @@ func run_all() -> Dictionary:
 	_cancel = false
 	results = []
 	last_run = {}
+	_perf_evidence = {}
 	var base: Variant = await _call("engine")
 	_engine_before = base if base is Dictionary else {}
 	var started := Time.get_ticks_msec()
@@ -209,7 +213,15 @@ func _perf() -> Dictionary:
 		return DResult.make("PERF", "Rendimiento controlado", DResult.SKIP, {"cause": "perf_source_unavailable"})
 	var src: Dictionary = (deps["perf"] as Callable).call()
 	var ev: Dictionary = Profiler.evaluate(src.get("dts", PackedInt64Array()), src.get("events", []))
-	var lim: Array = Array(Profiler.LIMITATIONS)
+	var sinfo: Dictionary = src.get("info", {})
+	_perf_evidence = {"dts": src.get("dts", PackedInt64Array()), "gates": ev.get("gates", {}), "prov": {
+		"run_utc": Time.get_datetime_string_from_system(true), "build": ProjectSettings.get_setting("application/config/version", ""),
+		"device": OS.get_model_name(), "os": OS.get_name(), "engine": Engine.get_version_info()["string"],
+		"renderer": RenderingServer.get_current_rendering_driver_name(), "quality_profile": str(src.get("quality", "")),
+		"source": String(src.get("source", "")), "validity": String(ev["validity"]), "spec": String(ev.get("spec", "")),
+		"last_interruption": str(sinfo.get("last_break", "")), "last_interruption_age_s": "%.1f" % float(sinfo.get("last_break_age_s", -1.0)),
+		"stashed_age_s": "%.1f" % float(sinfo.get("stashed_age_s", -1.0))}}
+	var lim: Array = Array(Profiler.LIMITATIONS).duplicate()
 	if String(src.get("source", "")) == "before_interruption":
 		lim.append("Muestras de juego continuo anteriores a la interrupción (%d s de antigüedad), no de esta ejecución." % int(src.get("info", {}).get("stashed_age_s", 0)))
 	if ev["validity"] != "VALID":
@@ -290,11 +302,25 @@ func _report() -> Dictionary:
 	var files: Dictionary = (bundle["files"] as Dictionary).duplicate()
 	files["REPORT.md"] = render_markdown(overall, results, meta).to_utf8_buffer()
 	files["steps.json"] = JSON.stringify({"protocol": DResult.PROTOCOL, "overall": overall, "meta": meta, "steps": results}, "\t").to_utf8_buffer()
+	files["steps.csv"] = Renderer.steps_csv(results).to_utf8_buffer()
+	if not _perf_evidence.is_empty():
+		files["perf_intervals.csv"] = Renderer.intervals_csv(_perf_evidence["dts"], _perf_evidence["prov"]).to_utf8_buffer()
 	var audit_zip := String(last_run.get("audit_zip", ""))
 	if audit_zip != "" and FileAccess.file_exists(audit_zip) and FileAccess.get_size(audit_zip) <= DiagnosticTools.MAX_BUNDLE_FILE_BYTES:
 		files["audit/" + audit_zip.get_file()] = FileAccess.get_file_as_bytes(audit_zip)
+	var hashes := {}
+	for n in files:
+		hashes[n] = Renderer.sha256_bytes(files[n])
+	files["REPORT.html"] = Renderer.html_report(overall, results, meta, _perf_evidence, hashes).to_utf8_buffer()
+	files[Renderer.MANIFEST] = Renderer.manifest_text(files).to_utf8_buffer()
 	var err: int = mk if mk != OK and mk != ERR_ALREADY_EXISTS else DiagnosticTools.write_zip_atomic(out, files)
 	if err != OK:
 		return DResult.make("REPORT", "Generación del informe", DResult.ERROR, {"cause": "zip_write_failed:%s" % error_string(err)})
 	last_run["zip_path_tmp"] = out
-	return DResult.make("REPORT", "Generación del informe", DResult.PASS, {"samples": files.size(), "measured": "%d archivos" % files.size(), "evidence": [out.get_file()]})
+	if deps.has("after_zip_write"):
+		(deps["after_zip_write"] as Callable).call(out)  # seam: lets a test corrupt the file to prove the self-check bites
+	var chk: Dictionary = Renderer.verify_manifest(out)
+	if not bool(chk["ok"]):
+		return DResult.make("REPORT", "Generación del informe", DResult.ERROR, {"cause": "manifest_verification_failed: %s" % JSON.stringify(chk), "evidence": [out.get_file()]})
+	return DResult.make("REPORT", "Generación del informe", DResult.PASS, {"samples": files.size(), "measured": "%d archivos, %d hashes SHA-256 verificados tras escribir" % [files.size(), chk["checked"]],
+		"evidence": [out.get_file(), Renderer.MANIFEST]})

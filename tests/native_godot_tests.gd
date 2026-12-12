@@ -145,9 +145,8 @@ func _t_perf_stats() -> void:
 			st.percentile_ms(95.0)  # interleave reads: the cached sort must be invalidated by later adds
 		if i == 4800:
 			st.mark_break()
-	# Reference model over the same window (capacity + batch trim semantics: window is within [capacity, capacity+batch)).
 	var n: int = st.sample_count()
-	_expect(n >= 1000 and n <= 1000 + st.TRIM_BATCH, "window stays bounded (%d)" % n)
+	_expect(n == 1000, "ring window is exactly min(frames, capacity) (%d)" % n)
 	var win: Array = ref.slice(ref.size() - n)
 	var sorted := win.duplicate()
 	sorted.sort()
@@ -167,6 +166,66 @@ func _t_perf_stats() -> void:
 	_expect(st.segment_us()[st.segment_us().size() - 1] == 16667, "segment µs round-trips exactly")
 	st.clear()
 	_expect(st.sample_count() == 0 and st.segment_us().is_empty() and st.percentile_ms(95.0) == 0.0, "clear resets everything")
+	_t_perf_ring()
+
+
+## Ring buffer vs brute-force model at every size around the wrap point; segments, spikes, capacity change.
+func _t_perf_ring() -> void:
+	var Stats = load("res://scripts/diagnostics/perf_stats.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for cap in [1, 2, 7, 64]:
+		var st = Stats.new()
+		st.capacity = cap
+		var ref: Array = []
+		var brk := 0
+		var ok := true
+		for i in cap * 3 + 5:
+			var v := float(rng.randi_range(1, 60))
+			st.add_frame(v)
+			ref.append(v)
+			if i % 11 == 5:
+				st.mark_break()
+				brk = ref.size()
+			var win: Array = ref.slice(maxi(ref.size() - cap, 0))
+			var sp := 0
+			var tot := 0.0
+			for w in win:
+				tot += w
+				if w > 33.3:
+					sp += 1
+			var seg_from := maxi(brk - (ref.size() - win.size()), 0)
+			var seg_ref: Array = win.slice(seg_from)
+			var seg: PackedInt64Array = st.segment_us()
+			var seg_ok := seg.size() == seg_ref.size()
+			if seg_ok:
+				for k in seg.size():
+					if seg[k] != int(round(seg_ref[k] * 1000.0)):
+						seg_ok = false
+			var sorted := win.duplicate()
+			sorted.sort()
+			var pr := float(sorted[clampi(int(ceil(0.9 * win.size())) - 1, 0, win.size() - 1)])
+			if st.sample_count() != win.size() or st.spike_count() != sp or absf(st.average_ms() - tot / win.size()) > 0.001 \
+					or not seg_ok or absf(st.percentile_ms(90.0) - pr) > 0.001 or st.max_ms() != float(sorted[-1]):
+				ok = false
+				break
+		_expect(ok, "ring matches the brute-force model across wraparound (capacity %d)" % cap)
+	var s2 = Stats.new()
+	s2.capacity = 10
+	for i in 25:
+		s2.add_frame(float(i + 1))
+	s2.capacity = 4
+	_expect(s2.sample_count() == 4 and s2.percentile_ms(100.0) == 25.0 and absf(s2.average_ms() - 23.5) < 0.001, "shrinking the capacity keeps the newest samples")
+	s2.add_frame(26.0)
+	_expect(s2.sample_count() == 4 and absf(s2.average_ms() - 24.5) < 0.001, "ring keeps working after a capacity change")
+	s2.capacity = 8
+	s2.add_frame(27.0)
+	_expect(s2.sample_count() == 5 and s2.segment_us().size() == 5, "growing the capacity keeps samples and segment")
+	var big = Stats.new()
+	big.capacity = 2000
+	for i in 10000:
+		big.add_frame(16.0)
+	_expect(big._ring.size() == 2000, "memory is fixed at capacity (no growth)")
 
 
 func _t_log_writer() -> void:

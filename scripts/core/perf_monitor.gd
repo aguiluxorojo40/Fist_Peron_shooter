@@ -121,11 +121,11 @@ func best_segment() -> Dictionary:
 	var live := stats.segment_us()
 	var live_s := stats.segment_seconds()
 	if live_s >= MIN_STASH_SECONDS or _stash.is_empty():
-		return {"dts": live, "source": "live" if not live.is_empty() else "none", "info": segment_info()}
+		return {"dts": live, "source": "live" if not live.is_empty() else "none", "info": segment_info(), "quality": str(GameSettings.quality)}
 	var info := segment_info()
 	info["stashed"] = _stash_info
 	info["stashed_age_s"] = float(Time.get_ticks_usec() - int(_stash_info.get("ended_at_usec", 0))) / 1e6
-	return {"dts": _stash, "source": "before_interruption", "info": info}
+	return {"dts": _stash, "source": "before_interruption", "info": info, "quality": str(_stash_info.get("quality_profile", GameSettings.quality))}
 
 
 ## Contiguous gameplay intervals (µs) since the last pause/warm-up/reset: the input of PerformanceProfiler.

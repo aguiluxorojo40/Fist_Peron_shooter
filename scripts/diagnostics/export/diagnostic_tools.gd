@@ -1,6 +1,6 @@
 class_name DiagnosticTools
 extends RefCounted
-## Generators for the manual diagnostics: the controlled A->B campaign audit and the full diagnostic bundle.
+## Generators for the manual diagnostics: the full diagnostic bundle and the atomic ZIP writer.
 
 
 const MAX_BUNDLE_FILE_BYTES := 16 * 1024 * 1024
@@ -48,17 +48,6 @@ static func write_zip_atomic(path: String, files: Dictionary) -> int:
 	if err != OK:
 		DirAccess.remove_absolute(part)  # never leave a half-published file behind
 	return err
-
-
-## A tiny, clearly labelled private audit ZIP (no rendering involved) used to prove that an update-over install keeps
-## and then exports private audits. Never mixes with real results: report.json says what it is.
-static func create_ab_test_audit(dir: String, build_id: String) -> String:
-	var path := unique_path(dir, "visual_audit", "zip")
-	var nonce := "%d-%d" % [Time.get_unix_time_from_system(), randi()]
-	var report := {"controlled_test": true, "purpose": "A->B update-over validation", "created_in_build": build_id, "nonce": nonce, "overall": "N/A (not a real audit)"}
-	if write_zip_atomic(path, {"report.json": JSON.stringify(report, "\t").to_utf8_buffer()}) != OK:
-		return ""
-	return path
 
 
 ## Logs + settings + saves + journal as {files: {zip path: bytes}, skipped: PackedStringArray}. Reads originals only.

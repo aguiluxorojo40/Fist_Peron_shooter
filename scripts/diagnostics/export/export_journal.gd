@@ -25,7 +25,7 @@ static func _fresh() -> Dictionary:
 	var counters := {}
 	for k in DiagnosticCatalog.kind_ids():
 		counters[k] = 0
-	return {"schema": SCHEMA, "counters": counters, "entries": {}, "builds": [], "hold_build": "", "last_run": {}}
+	return {"schema": SCHEMA, "counters": counters, "entries": {}, "builds": [], "last_run": {}}
 
 
 func load_from_disk() -> void:
